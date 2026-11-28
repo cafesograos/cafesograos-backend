@@ -4394,6 +4394,7 @@ async function processarFilaReengajamentoWhatsApp() {
     const { rows } = await pool.query(
       `SELECT l.id, l.name, l.phone FROM leads l
        WHERE l.phone IS NOT NULL AND l.phone <> ''
+         AND l.cadastro_popup = true
          AND l.created_at >= $2
          AND COALESCE(l.whatsapp_reengajamento_contagem, 0) < $1
          AND (
