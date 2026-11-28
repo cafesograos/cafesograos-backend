@@ -2509,7 +2509,17 @@ const WHATSAPP_TEMPLATES = {
   // Retomar conversa esfriada (ver processarFilaRetomarConversaWhatsApp) —
   // trocado de texto livre pra template em 25/11/2026, pra não depender só
   // da janela de 24h pra ser seguro. Submetido à Meta, aguardando aprovação.
-  retomar_conversa: 'retomar_conversa_atendimento'
+  retomar_conversa: 'retomar_conversa_atendimento',
+  // Templates de campanha genéricos, submetidos em 28/11/2026 por pedido do
+  // dono pra não precisar esperar a Meta aprovar toda vez que quiser avisar
+  // os clientes de alguma coisa — nenhum tem automação própria ainda
+  // (nenhum processarFila* usa essas chaves), são pra disparo manual futuro
+  // via admin/vendedor quando o dono decidir uma campanha. Confirme o
+  // status em /admin/whatsapp (ou na Graph API) antes de tentar usar —
+  // ficam "aguardando aprovação" até a Meta revisar.
+  oferta_generica: 'oferta_especial_site', // sem citar valor/data -- nunca fica desatualizado
+  novidade: 'novidade_cafe_so_graos', // {{novidade}}: frase curta (ex: "chegou uma torra nova de Minas")
+  desconto_percentual: 'desconto_especial_site' // {{percentual}}: só o número (ex: "10"), sem o símbolo %
 };
 
 // Layout compartilhado pelos painéis: mesma barra de navegação em todos,
