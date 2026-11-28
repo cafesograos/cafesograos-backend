@@ -4294,12 +4294,14 @@ async function processarFilaFeedbackWhatsApp() {
 async function processarFilaRecompraWhatsApp() {
   // PAUSADA em 27/11/2026 (toggle em /admin/whatsapp, chave
   // "recompra_pausado" no banco — ver fluxoPausado), separada da trava geral
-  // (WHATSAPP_AUTOMACOES_PAUSADAS) porque essa fica pausada por mais tempo:
-  // o telefone usado aqui vem do checkout do site, sem nenhum opt-in
-  // específico de marketing (diferente do popup, que já pede consentimento)
-  // — decisão de como tratar isso ainda está em aberto com o dono. Religar
-  // boas-vindas/reengajamento/retomar-conversa não pode reativar esse fluxo
-  // também, por isso a chave separada em vez de reusar a trava geral.
+  // (WHATSAPP_AUTOMACOES_PAUSADAS) porque essa fica pausada por mais tempo.
+  // Religar boas-vindas/reengajamento/retomar-conversa não pode reativar
+  // esse fluxo também, por isso a chave separada em vez de reusar a trava
+  // geral. Resolvido em 28/11/2026: o checkout agora pede consentimento
+  // específico de WhatsApp (igual o popup já pedia, ver
+  // DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT) — só pedido feito depois dessa
+  // data entra na consulta abaixo; quem comprou antes nunca deu esse opt-in
+  // de verdade.
   if (await fluxoPausado('recompra_pausado')) return;
   if (!pool || getStatusWhatsApp() !== 'conectado') return;
   if (automacoesWhatsAppPausadas()) return;
@@ -4315,7 +4317,9 @@ async function processarFilaRecompraWhatsApp() {
        WHERE status = 'approved' AND whatsapp_recompra_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at <= now() - interval '30 days'
-       ORDER BY created_at ASC LIMIT 1`
+         AND created_at >= $1
+       ORDER BY created_at ASC LIMIT 1`,
+      [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
@@ -4343,6 +4347,14 @@ async function processarFilaRecompraWhatsApp() {
 // loja. Horário local de Brasília, com o offset explícito na própria string
 // (compara certo contra created_at timestamptz independente de fuso).
 const DATA_CONSENTIMENTO_WHATSAPP_POPUP = '2026-11-23 17:33:00-03';
+
+// Mesma ideia acima, mas pro checkout do site (não o popup): antes dessa
+// data/hora (commit 7c83295), finalizar a compra só pedia concordar com a
+// Política de Privacidade, sem mencionar WhatsApp -- quem comprou antes
+// disso nunca deu opt-in específico pra mensagem de marketing por
+// iniciativa da loja (ver pedido do dono, 28/11/2026, antes de reativar
+// processarFilaRecompraWhatsApp).
+const DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT = '2026-11-28 18:00:59-03';
 
 // Reengajamento de quem deu telefone mas nunca comprou — até 4 mensagens,
 // 1 por semana, parando na hora se a pessoa comprar (checado toda rodada) ou
