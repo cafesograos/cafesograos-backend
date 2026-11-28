@@ -4260,10 +4260,11 @@ async function processarFilaBoasVindasWhatsApp() {
   }
 }
 
-// Roda de hora em hora: 10 dias depois de um pedido aprovado, manda um
-// WhatsApp perguntando o que o cliente achou do café — 1 por rodada, mesmo
-// cuidado contra rajada que o boas-vindas já tem (descarta pedido muito
-// antigo represado em vez de mandar tudo de uma vez quando volta do ar).
+// Roda de hora em hora: 15 dias depois de um pedido aprovado (pedido do
+// dono, 28/11/2026 -- era 10 dias antes), manda um WhatsApp perguntando o
+// que o cliente achou do café — 1 por rodada, mesmo cuidado contra rajada
+// que o boas-vindas já tem (descarta pedido muito antigo represado em vez
+// de mandar tudo de uma vez quando volta do ar).
 async function processarFilaFeedbackWhatsApp() {
   if (!pool || getStatusWhatsApp() !== 'conectado') return;
   if (automacoesWhatsAppPausadas()) return;
@@ -4278,7 +4279,7 @@ async function processarFilaFeedbackWhatsApp() {
       `SELECT id, customer_name, customer_phone FROM orders
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
-         AND created_at <= now() - interval '10 days'
+         AND created_at <= now() - interval '15 days'
        ORDER BY created_at ASC LIMIT 1`
     );
     for (const pedido of rows) {
