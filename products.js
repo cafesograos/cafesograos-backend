@@ -245,7 +245,7 @@ const PRODUCTS = [
     descricao_es: 'Pruébalo antes de llevar la caja: 1 sobre individual de café filtrado, práctico y sabroso. 100% arábica.',
     descricao_fr: 'Essayez avant la boîte : 1 sachet individuel de café filtre, pratique et savoureux. 100% arabica.',
     descricao_zh: '在购买整盒前先试试看：1包独立装挂耳咖啡，方便又美味。100%阿拉比卡。',
-    preco: 6.00,
+    preco: 4.50,
     precoOriginal: 8.00,
     categorias: ['sache'],
     pesoGramas: 30,
