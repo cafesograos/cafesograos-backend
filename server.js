@@ -2465,12 +2465,12 @@ function ultimosDigitosTelefone(telefone) {
 
 // Quem respondeu "SAIR" uma vez (ver interceptação no handler de mensagem
 // recebida, logo abaixo) nunca mais pode receber template de categoria
-// Marketing (boas_vindas_cadastro, lembrete_recompra_cafe,
-// reengajamento_interesse, followup_interesse_cliente) -- exigência da
+// Marketing (boas_vindas_cadastro_v2, lembrete_recompra_cafe_v2,
+// reengajamento_interesse_v2, followup_interesse_cliente_v2) -- exigência da
 // própria Meta, e provável causa de pelo menos um dos banimentos anteriores
 // dessa conta. NÃO se aplica a template de categoria Utilidade
-// (confirmacao_pedido, feedback_pedido_cafe, cobranca_pagamento_pendente,
-// aviso_atendimento_humano, retomar_conversa_atendimento) -- nenhum desses
+// (confirmacao_pedido_v2, feedback_pedido_cafe_v2, cobranca_pagamento_pendente_v2,
+// aviso_atendimento_humano_v2, retomar_conversa_atendimento_v2) -- nenhum desses
 // tem o texto "Responda SAIR" aprovado pela Meta (conferido no WhatsApp
 // Manager), porque são transacionais/sobre um atendimento real em
 // andamento, não divulgação -- aplicar o opt-out neles bloquearia
@@ -2490,26 +2490,35 @@ async function estaDescadastradoWhatsApp(telefone) {
 // está aprovado — mudar o texto ali não muda o que é enviado de verdade,
 // porque quem decide a redação final é o template aprovado no Meta; mudar a
 // redação de verdade exige reenviar o template pra aprovação de novo.
+// Sufixo "_v2" nos 9 primeiros (30/11/2026): os templates originais tinham
+// um "}}" sobrando no fim do texto (bug de quando foram criados) e, ao
+// tentar só editar/apagar+recriar com o MESMO nome, a Meta bloqueou qualquer
+// conteúdo novo em pt_BR com aquele nome por 4 semanas (erro 2388023) --
+// muito mais que o ~1 min de lag visto apagando só 1 template de cada vez.
+// Resolvido criando os 9 de novo com nome novo (nunca bloqueia nome que
+// nunca existiu) e apontando as chaves abaixo pra eles. Automações ficam
+// pausadas (WHATSAPP_AUTOMACOES_PAUSADAS) até a Meta aprovar os 9 _v2 --
+// confirme "APPROVED" na Graph API antes de religar.
 const WHATSAPP_TEMPLATES = {
-  boas_vindas: 'boas_vindas_cadastro',
-  confirmacao_compra: 'confirmacao_pedido',
-  feedback_pedido: 'feedback_pedido_cafe',
-  lembrete_recompra: 'lembrete_recompra_cafe',
+  boas_vindas: 'boas_vindas_cadastro_v2',
+  confirmacao_compra: 'confirmacao_pedido_v2',
+  feedback_pedido: 'feedback_pedido_cafe_v2',
+  lembrete_recompra: 'lembrete_recompra_cafe_v2',
   // Aviso pro dono quando a IA escala um atendimento — o número pessoal dele
   // normalmente nunca mandou mensagem pro número da loja, então isso também
   // cai fora da janela de 24h e precisa ser template, igual os outros.
-  escalacao: 'aviso_atendimento_humano',
-  reengajamento: 'reengajamento_interesse',
+  escalacao: 'aviso_atendimento_humano_v2',
+  reengajamento: 'reengajamento_interesse_v2',
   // Follow-up de conversa que esfriou com interesse real demonstrado (ver
   // marcarInteresseSemFechamento e processarFilaFollowUpInteresse) —
   // diferente do reengajamento acima, que é por cadastro a cada 7 dias.
-  followup_interesse: 'followup_interesse_cliente',
+  followup_interesse: 'followup_interesse_cliente_v2',
   // Cobrança de pagamento pendente (ver processarFilaCobrancaPagamentoPendente).
-  cobranca_pendente: 'cobranca_pagamento_pendente',
+  cobranca_pendente: 'cobranca_pagamento_pendente_v2',
   // Retomar conversa esfriada (ver processarFilaRetomarConversaWhatsApp) —
   // trocado de texto livre pra template em 25/11/2026, pra não depender só
   // da janela de 24h pra ser seguro. Submetido à Meta, aguardando aprovação.
-  retomar_conversa: 'retomar_conversa_atendimento',
+  retomar_conversa: 'retomar_conversa_atendimento_v2',
   // Templates de campanha genéricos, submetidos em 28/11/2026 por pedido do
   // dono pra não precisar esperar a Meta aprovar toda vez que quiser avisar
   // os clientes de alguma coisa — nenhum tem automação própria ainda
@@ -4628,8 +4637,9 @@ async function processarFilaRetomarConversaWhatsApp() {
   // texto livre por iniciativa da loja (não é resposta a cliente nenhum) pra
   // quem não interage mais, o padrão que sistemas antispam da Meta mais
   // pegam, janela de 24h técnica à parte. Em 25/11/2026 trocou pra enviar
-  // via template aprovado ("retomar_conversa_atendimento", submetido à Meta
-  // e ainda aguardando aprovação) — enquanto não aprovar, reativar pelo
+  // via template aprovado ("retomar_conversa_atendimento_v2" desde
+  // 30/11/2026, submetido à Meta e ainda aguardando aprovação) — enquanto
+  // não aprovar, reativar pelo
   // painel só gera tentativa de envio com erro (cai no catch, não manda
   // nada), nunca volta a mandar texto livre.
   if (await fluxoPausado('retomar_conversa_pausado')) return;
