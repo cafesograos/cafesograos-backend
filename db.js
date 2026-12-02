@@ -342,9 +342,9 @@ async function initDb() {
   `);
   await pool.query(
     `INSERT INTO mensagens_config (chave, texto) VALUES
-      ('boas_vindas', 'Oi{nome}! 👋 Aqui é o Alberto, do Café Só Grãos.\n\nVimos que você se cadastrou no nosso site — seu brinde em dobro (2 Drip Coffee grátis) já está garantido na sua primeira compra! 🎁☕\n\nQuer que eu te ajude a escolher o café ideal pro seu gosto?'),
+      ('boas_vindas', 'Oi{nome}! 👋 Aqui é a assistente virtual do Café Só Grãos (a pedido do Alberto, o dono 😊).\n\nVimos que você se cadastrou no nosso site — seu brinde em dobro (2 Drip Coffee grátis) já está garantido na sua primeira compra! 🎁☕\n\nQuer que eu te ajude a escolher o café ideal pro seu gosto?'),
       ('confirmacao_compra', 'Oi{nome}! Seu pedido #{pedido} na Café Só Grãos foi confirmado. ☕✅\n\nJá está sendo preparado e vamos despachar no próximo dia útil. Assim que sair pra entrega, te mandamos o código de rastreio por e-mail. Ficou alguma dúvida sobre o pedido?'),
-      ('feedback_pedido', 'Oi{nome}, tudo bem? Aqui é o Alberto, do Café Só Grãos ☕\n\nGostou do café que você comprou? O que achou? Pode me dar um feedback?'),
+      ('feedback_pedido', 'Oi{nome}, tudo bem? Aqui é a assistente virtual do Café Só Grãos ☕\n\nGostou do café que você comprou? O que achou? Pode me dar um feedback?'),
       ('lembrete_recompra', 'Oi{nome}, tudo bem? Você comprou com a gente faz 30 dias — pelas nossas contas, seu café deve estar acabando! ☕\n\nQuer aproveitar e fazer um novo pedido?'),
       ('reengajamento', 'Oi{nome}, lembrei de você! 👋 Tô com uma torra fresquinha aqui: {destaque}. Topa dar uma olhada?'),
       ('destaque_reengajamento', 'acabamos de chegar de Minas, uma torra bem gostosa'),
@@ -352,6 +352,24 @@ async function initDb() {
       ('retomar_conversa_pausado', 'true'),
       ('recompra_pausado', 'true')
     ON CONFLICT (chave) DO NOTHING`
+  );
+  // Migração pontual (02/12/2026): as duas mensagens acima que se
+  // apresentavam como "Alberto" (o dono de verdade) em vez de deixar claro
+  // que é um atendimento automático -- o ON CONFLICT DO NOTHING acima nunca
+  // reescreve linha que já existe, então só trocar o texto do seed aqui não
+  // mudava nada em produção. Só atualiza se o texto ainda for exatamente o
+  // antigo (nunca sobrescreve se o dono já editou essa mensagem pelo painel).
+  await pool.query(
+    `UPDATE mensagens_config SET texto = $2 WHERE chave = $1 AND texto = $3`,
+    ['boas_vindas',
+     'Oi{nome}! 👋 Aqui é a assistente virtual do Café Só Grãos (a pedido do Alberto, o dono 😊).\n\nVimos que você se cadastrou no nosso site — seu brinde em dobro (2 Drip Coffee grátis) já está garantido na sua primeira compra! 🎁☕\n\nQuer que eu te ajude a escolher o café ideal pro seu gosto?',
+     'Oi{nome}! 👋 Aqui é o Alberto, do Café Só Grãos.\n\nVimos que você se cadastrou no nosso site — seu brinde em dobro (2 Drip Coffee grátis) já está garantido na sua primeira compra! 🎁☕\n\nQuer que eu te ajude a escolher o café ideal pro seu gosto?']
+  );
+  await pool.query(
+    `UPDATE mensagens_config SET texto = $2 WHERE chave = $1 AND texto = $3`,
+    ['feedback_pedido',
+     'Oi{nome}, tudo bem? Aqui é a assistente virtual do Café Só Grãos ☕\n\nGostou do café que você comprou? O que achou? Pode me dar um feedback?',
+     'Oi{nome}, tudo bem? Aqui é o Alberto, do Café Só Grãos ☕\n\nGostou do café que você comprou? O que achou? Pode me dar um feedback?']
   );
 
   // Sem esses índices, cada checkout novo (checagem de primeira compra) e
