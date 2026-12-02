@@ -1590,7 +1590,11 @@ app.get('/vendedor/logout', (req, res) => {
 // investir em anúncio. Nenhuma rota de escrita existe aqui (sem excluir
 // pedido, sem marcar entrada/contato, sem emitir etiqueta) — mesmo esquema
 // de sessão assinada do admin/vendedor, senha e cookie própria, sessões
-// isoladas das outras duas.
+// isoladas das outras duas. /trafego/pedidos e /trafego/contatos passam
+// ocultarPii: true
+// pra renderizarPedidos/renderizarLeads -- ele só precisa de total,
+// produto e região (cidade/estado) pra decidir anúncio, nunca nome,
+// e-mail, telefone, endereço completo ou CNPJ de cliente nenhum.
 const TRAFEGO_PASSWORD = process.env.TRAFEGO_PASSWORD;
 const TRAFEGO_SESSION_COOKIE = 'trafego_sessao';
 
@@ -1817,16 +1821,18 @@ app.get('/trafego', requireTrafego, asyncHandler((req, res) => renderizarPainel(
 })));
 app.get('/trafego/pedidos', requireTrafego, asyncHandler((req, res) => renderizarPedidos(req, res, {
   urlBase: '/trafego/pedidos', layout: trafegoLayout, mostrarTotal: true, ocultarFrete: true,
-  mostrarEntrada: false, mostrarExcluir: false, somenteLeitura: true
+  mostrarEntrada: false, mostrarExcluir: false, somenteLeitura: true, ocultarPii: true
 })));
 app.get('/trafego/contatos', requireTrafego, asyncHandler((req, res) => renderizarLeads(req, res, {
-  urlBase: '/trafego/contatos', layout: trafegoLayout, mostrarLinkWhatsapp: false, somenteLeitura: true
+  urlBase: '/trafego/contatos', layout: trafegoLayout, mostrarLinkWhatsapp: false, somenteLeitura: true, ocultarPii: true
 })));
 
-// Painel do João dá acesso a pedidos (sem valor em dinheiro nenhum — só o
-// dono vê preço/total/frete), emissão de etiqueta da Melhor Envio, avaliações
-// e contatos. Reaproveita a sessão/login já existentes do vendedor (o
-// comentário acima já é sobre o João) só acrescentando mais telas.
+// Painel do João dá acesso a pedidos (com o total de cada um, que ele
+// precisa pra dar entrada no sistema de vendas dele -- mostrarTotal: true
+// em /vendedor/pedidos mais abaixo), emissão de etiqueta da Melhor Envio,
+// avaliações e contatos. Reaproveita a sessão/login já existentes do
+// vendedor (o comentário acima já é sobre o João) só acrescentando mais
+// telas.
 const VENDEDOR_NAV = [
   { id: 'novo-pedido', label: 'Novo pedido', href: '/vendedor/novo-pedido' },
   { id: 'pedidos', label: 'Pedidos', href: '/vendedor/pedidos' },
@@ -2875,7 +2881,7 @@ function logAdminAcao(req, acao, detalhe) {
 // (vê pra despachar/gerar etiqueta e marcar "entrada no sistema" — ele tem
 // o próprio sistema de vendas, precisa do total do pedido pra isso — mas
 // sem o detalhe do frete nem o botão de excluir, que continuam só do dono).
-async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocultarFrete, mostrarEntrada, mostrarExcluir, somenteLeitura }) {
+async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocultarFrete, mostrarEntrada, mostrarExcluir, somenteLeitura, ocultarPii }) {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
   // "a_enviar"/"enviados" não são status de pagamento de verdade (esses
@@ -2921,7 +2927,7 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
       <div class="pedido-topo">
         <div>
           <span class="badge badge-${escapeHtml(o.status)}">${escapeHtml(STATUS_LABEL[o.status] || o.status)}</span>
-          <div class="pedido-cliente">${escapeHtml(o.customer_name)}</div>
+          <div class="pedido-cliente">${ocultarPii ? `Pedido #${escapeHtml(o.id)}` : escapeHtml(o.customer_name)}</div>
           <div class="pedido-data">${escapeHtml(new Date(o.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>
         </div>
         ${mostrarTotal ? `<div class="pedido-total">${reais(o.total)}</div><div class="pedido-detalhe" style="text-align:right;margin-top:2px;">líquido (sem frete): ${reais(Number(o.total) - Number(o.melhorenvio_valor_real ?? o.shipping_cost ?? 0))}</div>` : ''}
@@ -2941,11 +2947,14 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
         ` : ''}
       ` : ''}
       ${o.status === 'pending' && (Date.now() - new Date(o.created_at).getTime()) > 10 * 60 * 1000 ? `
-        <div class="pedido-detalhe" style="margin-top:8px;color:#B7791F;">⚠️ Não pago há mais de 10 min — a InfinitePay não nos avisa se o pagamento falhar, então confira no <a href="https://app.infinitepay.io/" target="_blank" rel="noopener noreferrer">painel da InfinitePay</a>${mostrarTotal ? ' pela data/valor acima' : ''}${o.customer_phone ? ` ou chame a pessoa no <a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}.</div>
+        <div class="pedido-detalhe" style="margin-top:8px;color:#B7791F;">⚠️ Não pago há mais de 10 min — a InfinitePay não nos avisa se o pagamento falhar, então confira no <a href="https://app.infinitepay.io/" target="_blank" rel="noopener noreferrer">painel da InfinitePay</a>${mostrarTotal ? ' pela data/valor acima' : ''}${(o.customer_phone && !ocultarPii) ? ` ou chame a pessoa no <a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}.</div>
       ` : ''}
+      ${ocultarPii ? '' : `
       <div class="pedido-detalhe" style="margin-top:10px;"><strong>Contato:</strong> ${o.customer_email ? escapeHtml(o.customer_email) : 'sem e-mail'} · ${o.customer_phone ? `<a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.customer_phone)} ↗</a>` : 'sem telefone'}</div>
       ${o.customer_cnpj ? `<div class="pedido-detalhe" style="color:#B7791F;"><strong>CNPJ (nota fiscal):</strong> ${escapeHtml(o.customer_cnpj)}</div>` : ''}
       <div class="pedido-detalhe"><strong>Endereço:</strong> ${escapeHtml(o.address)}, ${escapeHtml(o.address_number)} ${escapeHtml(o.address_complement || '')} — ${escapeHtml(o.neighborhood)}, ${escapeHtml(o.city)}/${escapeHtml(o.state)} · CEP ${escapeHtml(o.cep)}</div>
+      `}
+      ${ocultarPii ? `<div class="pedido-detalhe"><strong>Região:</strong> ${escapeHtml(o.city)}/${escapeHtml(o.state)}</div>` : ''}
       <div class="pedido-itens">${(o.items || []).map((i) => `${escapeHtml(i.quantity)}x ${escapeHtml(i.title)}${Number(i.unit_price) > 0 ? ` — ${reais(i.unit_price)} cada (${reais(i.unit_price * i.quantity)})` : ''}`).join('<br>')}</div>
       ${ocultarFrete ? '' : `<div class="pedido-linhas"><span>Frete${o.shipping_carrier ? ` (${escapeHtml(o.shipping_carrier)})` : ''}</span><strong>${Number(o.shipping_cost) === 0 ? 'Grátis' : reais(o.shipping_cost)}</strong></div>`}
       ${(!ocultarFrete && o.melhorenvio_valor_real) ? `<div class="pedido-linhas" style="color:#8a6f5c;"><span>Custo real do envio (Melhor Envio)</span><strong>${reais(o.melhorenvio_valor_real)}</strong></div>` : ''}
@@ -2996,7 +3005,7 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
           </form>
         `}
         ${mostrarExcluir ? `
-          <form method="POST" action="${urlBase}/${o.id}/excluir" onsubmit="return confirm('Excluir este pedido de ${escapeHtml(o.customer_name)}? Não tem como desfazer.');">
+          <form method="POST" action="${urlBase}/${o.id}/excluir" onsubmit="return confirm('Excluir este pedido${ocultarPii ? '' : ` de ${escapeHtml(o.customer_name)}`}? Não tem como desfazer.');">
             <button type="submit" class="btn-mini btn-mini-danger">Excluir</button>
           </form>
         ` : ''}
@@ -3579,13 +3588,19 @@ app.post('/api/cadastro-popup', formularioLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Informe seu nome e um telefone válido com DDD.' });
     }
 
-    // Evita duplicar o cadastro (reload da página, duplo toque no botão,
-    // ou a pessoa preenchendo o popup de novo em outra visita) — sem essa
-    // checagem, cada cópia vira uma linha própria em "leads" e a fila de
+    // Evita duplicar o cadastro DO POPUP (reload da página, duplo toque no
+    // botão, ou a pessoa preenchendo o popup de novo em outra visita) — sem
+    // essa checagem, cada cópia vira uma linha própria em "leads" e a fila de
     // boas-vindas manda a mensagem automática uma vez por linha, ou seja,
-    // a mesma pessoa recebe "boas-vindas" repetida no WhatsApp.
+    // a mesma pessoa recebe "boas-vindas" repetida no WhatsApp. Precisa ser
+    // "cadastro_popup = true" (não qualquer linha com esse telefone) --
+    // sem esse filtro, alguém que só preencheu o "avise-me" do rodapé
+    // (telefone sem cadastro_popup nenhum) nunca conseguia o cadastro de
+    // verdade no popup depois: a mensagem de sucesso prometia os 2 Drip
+    // Coffee, mas a linha nunca era criada, e na primeira compra a pessoa
+    // só ganhava 1 (ver brindeQuantidade em /api/create-preference).
     const { rows: jaCadastrado } = await pool.query(
-      `SELECT 1 FROM leads WHERE RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = RIGHT($1, 11) AND created_at >= now() - interval '30 days' LIMIT 1`,
+      `SELECT 1 FROM leads WHERE cadastro_popup = true AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = RIGHT($1, 11) AND created_at >= now() - interval '30 days' LIMIT 1`,
       [telefoneDigits]
     );
     if (jaCadastrado.length === 0) {
@@ -3606,7 +3621,7 @@ app.post('/api/cadastro-popup', formularioLimiter, async (req, res) => {
 // /admin/whatsapp) — fora isso, contato continua manual, feito por você.
 // Sem valor em dinheiro nenhum aqui também — mesma lógica serve pro admin e
 // pro painel do João.
-async function renderizarLeads(req, res, { urlBase, layout, mostrarLinkWhatsapp, somenteLeitura }) {
+async function renderizarLeads(req, res, { urlBase, layout, mostrarLinkWhatsapp, somenteLeitura, ocultarPii }) {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
   const { rows } = await pool.query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 500');
@@ -3615,14 +3630,16 @@ async function renderizarLeads(req, res, { urlBase, layout, mostrarLinkWhatsapp,
     <div class="pedido-card" id="lead-${l.id}">
       <div class="pedido-topo">
         <div>
-          <div class="pedido-cliente">${escapeHtml(l.name || 'Sem nome')}</div>
+          <div class="pedido-cliente">${ocultarPii ? `Contato #${escapeHtml(l.id)}` : escapeHtml(l.name || 'Sem nome')}</div>
           <div class="pedido-data">${escapeHtml(new Date(l.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>
         </div>
       </div>
       ${l.cadastro_popup ? `<div class="pedido-selos"><span class="selo">🎁 Popup — ganha 2 Drip Coffee na 1ª compra</span></div>` : ''}
+      ${ocultarPii ? '' : `
       ${l.email ? `<div class="pedido-detalhe" style="margin-top:10px;"><strong>E-mail:</strong> ${escapeHtml(l.email)}</div>` : ''}
       ${l.phone ? `<div class="pedido-detalhe"><strong>WhatsApp:</strong> ${escapeHtml(l.phone)}</div>` : ''}
       ${l.cep ? `<div class="pedido-detalhe"><strong>CEP:</strong> ${escapeHtml(l.cep.replace(/(\d{5})(\d{3})/, '$1-$2'))}</div>` : ''}
+      `}
       ${somenteLeitura ? '' : `
       <form method="POST" action="${urlBase}/${l.id}/contato" class="pedido-entrada${l.contatado ? ' marcada' : ''}">
         <label>
