@@ -716,6 +716,37 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       return res.status(400).json({ error: 'CNPJ inválido.' });
     }
 
+    // Cupom de influenciador (campo opcional digitado no carrinho) — diferente
+    // do cupom de 5% de boas-vindas mais abaixo, que é automático por e-mail.
+    // Esse aqui é manual, criado no painel (/admin/cupons) pra cada
+    // influenciador, e serve pra saber quem vendeu o quê e pagar comissão.
+    // Validado aqui, antes de criar qualquer link de pagamento, pra nunca
+    // cobrar o cliente sem o desconto que ele esperava ver.
+    let influencerCoupom = null;
+    const cupomDigitado = String(req.body?.cupom || '').trim();
+    if (cupomDigitado && pool) {
+      const { rows: cuponsEncontrados } = await pool.query(
+        `SELECT * FROM influencer_coupons WHERE UPPER(code) = UPPER($1) AND active = true LIMIT 1`,
+        [cupomDigitado]
+      );
+      if (!cuponsEncontrados.length) {
+        return res.status(400).json({ error: 'Cupom inválido ou inativo.', campo: 'cupom', codigo: 'cupom_invalido' });
+      }
+      // Limite de 1 uso do MESMO cupom por CPF (pedido pending/approved já
+      // existente com esse par) — a trava de verdade é o índice único
+      // idx_orders_influencer_coupon_cpf (ver db.js); esta consulta só evita
+      // o caso comum sem precisar lidar com erro de corrida na maioria das
+      // vezes, mesmo raciocínio do cupom de boas-vindas logo abaixo.
+      const { rows: cupomJaUsado } = await pool.query(
+        `SELECT 1 FROM orders WHERE influencer_coupon_id = $1 AND customer_cpf = $2 AND status IN ('pending', 'approved') LIMIT 1`,
+        [cuponsEncontrados[0].id, cpfDigits]
+      );
+      if (cupomJaUsado.length) {
+        return res.status(400).json({ error: 'Este cupom já foi usado nesse CPF.', campo: 'cupom', codigo: 'cupom_usado' });
+      }
+      influencerCoupom = cuponsEncontrados[0];
+    }
+
     // Preço, nome e peso sempre vêm do catálogo do servidor — nunca do que o
     // cliente mandou — pra ninguém conseguir pagar um valor diferente do real.
     const itensValidados = items.map((item) => {
@@ -750,7 +781,11 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       } else if (existentes.length === 0) {
         // Primeira compra de verdade, mas durante a Black — não há cupom
         // antigo pra buscar (nunca comprou), então segue sem desconto.
-      } else {
+      } else if (!influencerCoupom) {
+        // Só busca o cupom automático de 5% se a pessoa não digitou um cupom
+        // de influenciador -- os dois nunca somam (seria 10% de desconto),
+        // o de influenciador tem prioridade por ser uma escolha explícita
+        // da pessoa nesse pedido.
         // O "NOT EXISTS" evita o cupom ser aplicado em dois pedidos ao mesmo
         // tempo (ex.: duas abas de checkout abertas antes de pagar qualquer
         // uma): um cupom já travado por outro pedido ainda não finalizado
@@ -778,7 +813,10 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     // logo abaixo também depende dele.
     const subtotalCatalogo = itensValidados.reduce((sum, { produto, quantity }) => sum + produto.preco * quantity, 0);
 
-    const descontoPercent = desconto ? Number(desconto.percent) : 0;
+    // Cupom de influenciador é sempre 5% (valor fixo, decisão do dono —
+    // não configurável por cupom, só a comissão é). Nunca soma com o
+    // desconto automático de boas-vindas (ver acima).
+    const descontoPercent = influencerCoupom ? 5 : (desconto ? Number(desconto.percent) : 0);
     const itensParaPedido = itensValidados.map(({ produto, quantity }) => ({
       id: produto.id,
       title: produto.nome,
@@ -916,12 +954,14 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
         total,
         freeGiftFinal,
         desconto ? desconto.id : null,
-        desconto ? desconto.percent : null,
-        freteCalculado.origem
+        descontoPercent || null,
+        freteCalculado.origem,
+        influencerCoupom ? influencerCoupom.id : null,
+        influencerCoupom ? influencerCoupom.code : null
       ];
       const sqlInsert = `INSERT INTO orders
-          (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, customer_cnpj, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, shipping_origem)
-         VALUES ($1,'pending',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`;
+          (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, customer_cnpj, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, shipping_origem, influencer_coupon_id, influencer_coupon_code)
+         VALUES ($1,'pending',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`;
       await pool.query(sqlInsert, valoresInsert(freeGift));
     }
 
@@ -2540,6 +2580,7 @@ function adminLayout({ title, ativo, body }) {
     { id: 'pedidos', label: 'Pedidos', href: '/admin/pedidos' },
     { id: 'avaliacoes', label: 'Avaliações', href: '/admin/avaliacoes' },
     { id: 'leads', label: 'Contatos', href: '/admin/leads' },
+    { id: 'cupons', label: 'Cupons', href: '/admin/cupons' },
     { id: 'whatsapp', label: 'WhatsApp', href: '/admin/whatsapp' },
     { id: 'ga', label: 'Google Analytics ↗', href: 'https://analytics.google.com/analytics/web/', external: true },
     { id: 'ip', label: 'InfinitePay ↗', href: 'https://app.infinitepay.io/', external: true },
@@ -2888,7 +2929,7 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
       ${(o.free_gift || o.discount_percent || o.tracking_code || o.shipping_origem === 'retirada') ? `
         <div class="pedido-selos">
           ${o.free_gift_duplicado ? '<span class="selo" style="background:#c0392b;color:#fff;">⚠️ Este cliente tem outro pedido aprovado com brinde — confira antes de enviar de novo</span>' : (o.free_gift ? '<span class="selo">🎁 Brinde</span>' : '')}
-          ${(o.discount_percent && mostrarTotal) ? `<span class="selo">-${escapeHtml(o.discount_percent)}% cupom</span>` : ''}
+          ${(o.discount_percent && mostrarTotal) ? `<span class="selo">-${escapeHtml(o.discount_percent)}% cupom${o.influencer_coupon_code ? ` (${escapeHtml(o.influencer_coupon_code)})` : ''}</span>` : ''}
           ${(o.tracking_code && o.tracking_code !== RETIRADA_MARCADOR) ? `<span class="selo">📦 Enviado: ${escapeHtml(o.tracking_code)}</span>` : ''}
           ${o.shipping_origem === 'retirada' ? (o.tracking_code === RETIRADA_MARCADOR ? '<span class="selo" style="background:#211714;color:#D66B3E;">✅ Retirado na loja</span>' : '<span class="selo" style="background:#211714;color:#D66B3E;">🏠 Retirada na loja — não precisa de frete</span>') : ''}
         </div>
@@ -3622,6 +3663,142 @@ function handlerLeadContato(urlBase) {
 }
 app.post('/admin/leads/:id/contato', requireAdmin, handlerLeadContato('/admin/leads'));
 app.post('/vendedor/contatos/:id/contato', requireVendedor, handlerLeadContato('/vendedor/contatos'));
+
+// Cupons de influenciador: criados manualmente aqui pelo dono, um código por
+// influenciador, pra saber quanto cada um vendeu (pedido com esse
+// influencer_coupon_id) e quanto pagar de comissão. Desconto do cliente é
+// sempre 5% fixo (decisão do dono) -- só a comissão % varia por cupom. Só
+// o admin mexe aqui (dinheiro/comissão), diferente de pedidos/leads que o
+// João também vê.
+const CUPOM_ERRO_MSG = {
+  codigo_invalido: 'Código inválido — use só letras e números, de 3 a 20 caracteres.',
+  codigo_duplicado: 'Já existe um cupom com esse código.',
+  nome_vazio: 'Informe o nome do influenciador.',
+  comissao_invalida: 'Comissão inválida — informe um número entre 0,1 e 50.'
+};
+
+app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+
+  // "Vendido" aqui é sem frete (mesmo conceito de "líquido" já usado em
+  // /admin/pedidos) -- frete não é venda que o influenciador gerou, é custo
+  // de envio, não faz sentido entrar na base de cálculo da comissão.
+  const { rows } = await pool.query(`
+    SELECT c.*,
+      COUNT(o.id) FILTER (WHERE o.status = 'approved') AS pedidos_aprovados,
+      COALESCE(SUM(o.total - COALESCE(o.shipping_cost, 0)) FILTER (WHERE o.status = 'approved'), 0) AS vendido_sem_frete
+    FROM influencer_coupons c
+    LEFT JOIN orders o ON o.influencer_coupon_id = c.id
+    GROUP BY c.id
+    ORDER BY c.created_at DESC
+  `);
+
+  const linhas = rows.map((c) => {
+    const vendido = Number(c.vendido_sem_frete);
+    const comissao = vendido * Number(c.commission_percent) / 100;
+    return `
+    <tr id="cupom-${c.id}">
+      <td><strong>${escapeHtml(c.code)}</strong></td>
+      <td>${escapeHtml(c.influencer_name)}</td>
+      <td>${escapeHtml(c.pedidos_aprovados)}</td>
+      <td>${reais(vendido)}</td>
+      <td>${escapeHtml(c.commission_percent)}%</td>
+      <td><strong>${reais(comissao)}</strong></td>
+      <td>
+        <form method="POST" action="/admin/cupons/${c.id}/ativo" class="pedido-entrada${c.active ? ' marcada' : ''}">
+          <label><input type="checkbox" ${c.active ? 'checked' : ''}> Ativo</label>
+        </form>
+      </td>
+    </tr>
+  `;
+  }).join('');
+
+  const erroMsg = CUPOM_ERRO_MSG[req.query.erro];
+
+  const body = `
+    <h1>Cupons de influenciador — Café Só Grãos</h1>
+    <p class="pedido-detalhe" style="margin-bottom:14px;">Cada cupom dá 5% de desconto pro cliente e pode ser usado por qualquer CPF uma única vez (cupons diferentes continuam liberados pro mesmo CPF). Use pra saber quanto cada influenciador vendeu e quanto pagar de comissão.</p>
+    ${erroMsg ? `<p class="aviso-frete aviso-frete-erro">${escapeHtml(erroMsg)}</p>` : ''}
+
+    <section>
+      <h2>Novo cupom</h2>
+      <form method="POST" action="/admin/cupons" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+        <div>
+          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Código</label>
+          <input type="text" name="code" placeholder="MARIA10" maxlength="20" required style="text-transform:uppercase;">
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Influenciador</label>
+          <input type="text" name="influencer_name" placeholder="Nome" maxlength="100" required>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Comissão (%)</label>
+          <input type="text" name="commission_percent" placeholder="10" inputmode="decimal" style="width:70px;" required>
+        </div>
+        <button type="submit" class="btn-mini btn-mini-primary">Criar cupom</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Cupons criados</h2>
+      ${rows.length ? `
+      <table class="mini">
+        <thead><tr><th>Código</th><th>Influenciador</th><th>Pedidos aprovados</th><th>Vendido (sem frete)</th><th>Comissão</th><th>A pagar</th><th>Ativo</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+      ` : '<div class="lista-vazia">Nenhum cupom criado ainda.</div>'}
+    </section>
+  `;
+  res.send(adminLayout({ title: 'Cupons', ativo: 'cupons', body }));
+}));
+
+// Cria um cupom novo -- código vira sempre maiúsculo (a validação no checkout
+// já compara por UPPER(), mas gravar maiúsculo evita qualquer confusão ao
+// olhar a tabela/painel depois).
+app.post('/admin/cupons', requireAdmin, express.urlencoded({ extended: false }), asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  const influencerName = String(req.body?.influencer_name || '').trim().slice(0, 100);
+  const commissionPercent = Number(String(req.body?.commission_percent || '').replace(',', '.'));
+
+  if (!/^[A-Z0-9]{3,20}$/.test(code)) {
+    return res.redirect('/admin/cupons?erro=codigo_invalido');
+  }
+  if (!influencerName) {
+    return res.redirect('/admin/cupons?erro=nome_vazio');
+  }
+  if (!Number.isFinite(commissionPercent) || commissionPercent <= 0 || commissionPercent > 50) {
+    return res.redirect('/admin/cupons?erro=comissao_invalida');
+  }
+
+  try {
+    await pool.query(
+      `INSERT INTO influencer_coupons (code, influencer_name, commission_percent) VALUES ($1, $2, $3)`,
+      [code, influencerName, commissionPercent]
+    );
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.redirect('/admin/cupons?erro=codigo_duplicado');
+    }
+    throw err;
+  }
+
+  logAdminAcao(req, 'cupom_criado', `código ${code} (${influencerName}, ${commissionPercent}%)`);
+  res.redirect('/admin/cupons');
+}));
+
+// Desativa/reativa um cupom -- nunca exclui (o histórico de pedidos que já
+// usaram esse cupom precisa continuar aparecendo certo no painel e na soma
+// de comissão). Desativado só impede uso NOVO no checkout (ver
+// /api/create-preference).
+app.post('/admin/cupons/:id/ativo', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+
+  await pool.query('UPDATE influencer_coupons SET active = NOT active WHERE id = $1', [req.params.id]);
+  logAdminAcao(req, 'cupom_ativo_alternado', `cupom #${req.params.id}`);
+  res.redirect(`/admin/cupons#cupom-${req.params.id}`);
+}));
 
 // Painel do WhatsApp — API oficial da Meta (ver whatsapp-oficial.js), sem QR
 // code: a conexão é só variável de ambiente (WHATSAPP_TOKEN/WHATSAPP_WABA_ID).

@@ -160,6 +160,32 @@ async function initDb() {
     );
   `);
 
+  // Cupom de influenciador — diferente do cupom de 5% de boas-vindas acima:
+  // este é criado manualmente pelo dono (painel /admin/cupons), um código
+  // por influenciador, e é reutilizável por qualquer cliente (não expira,
+  // não é "queimado" depois de 1 uso, porque pessoas diferentes compram com
+  // o mesmo código o tempo todo). O que trava o abuso (o mesmo CPF usando o
+  // MESMO cupom várias vezes, por ex. o próprio influenciador se vendendo pra
+  // si mesmo) é o par (cupom, CPF) em orders, não o cupom em si — ver
+  // idx_orders_influencer_coupon_cpf mais abaixo e a validação em
+  // /api/create-preference (server.js).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS influencer_coupons (
+      id SERIAL PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      influencer_name TEXT NOT NULL,
+      commission_percent NUMERIC NOT NULL,
+      active BOOLEAN NOT NULL DEFAULT true,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+  `);
+  // Guardado em cada pedido: qual cupom (id, pra somar comissão no painel) e
+  // o código em texto (pra aparecer no card do pedido sem precisar de JOIN,
+  // mesmo padrão de shipping_carrier/shipping_service_id acima — campos
+  // "foto" do momento da compra).
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_id INTEGER;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_code TEXT;`);
+
   // Contatos captados pelo formulário "deixe seu e-mail/WhatsApp" — gente que
   // visitou o site mas ainda não comprou. E-mail normalizado (minúsculo, sem
   // espaço) e único, pra não duplicar quem preenche o formulário de novo.
@@ -347,6 +373,12 @@ async function initDb() {
   // prática, mas esse índice é a garantia que não depende de nenhuma lógica
   // de aplicação — nem numa corrida bem no limite.
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_discount_reservado ON orders (discount_id) WHERE discount_id IS NOT NULL AND status IN ('pending', 'approved');`);
+
+  // Mesma ideia da trava acima, mas pro cupom de influenciador: aqui é por
+  // (cupom, cpf), não só discount_id, porque o MESMO cupom precisa poder ser
+  // usado por CPFs diferentes — só o par repetido (mesmo CPF usando o mesmo
+  // cupom de novo) é que não pode existir duas vezes como pending/approved.
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_influencer_coupon_cpf ON orders (influencer_coupon_id, customer_cpf) WHERE influencer_coupon_id IS NOT NULL AND status IN ('pending', 'approved');`);
 
   // (Corrida do brinde de boas-vindas: resolvida em server.js dentro de
   // gerarCupomBrindeSemDuplicar, no momento da APROVAÇÃO do pedido — não na
