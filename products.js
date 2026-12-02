@@ -19,6 +19,7 @@ const PRODUCTS = [
     // pesoGramas estimado (proporcional ao 500g, que é 550g com embalagem)
     // — ajustar quando o dono pesar o pacote de verdade.
     id: 'cafe-tradicional-250-moido',
+    intensidade: 8, // escala 1-10 (torra encorpada, forte e constante)
     nome: 'Café Tradicional 250g',
     nome_en: 'Traditional Coffee 250g',
     nome_es: 'Café Tradicional 250g',
@@ -38,6 +39,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-tradicional-250-moido-copo',
+    intensidade: 8, // escala 1-10 (torra encorpada, forte e constante)
     nome: 'Café Tradicional 250g + Copo',
     nome_en: 'Traditional Coffee 250g + Cup',
     nome_es: 'Café Tradicional 250g + Vaso',
@@ -80,6 +82,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-tradicional-500-moido',
+    intensidade: 8, // escala 1-10 (torra encorpada, forte e constante)
     nome: 'Café Tradicional 500g',
     nome_en: 'Traditional Coffee 500g',
     nome_es: 'Café Tradicional 500g',
@@ -99,6 +102,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-tradicional-1kg-moido',
+    intensidade: 8, // escala 1-10 (torra encorpada, forte e constante)
     nome: 'Café Tradicional 1kg',
     nome_en: 'Traditional Coffee 1kg',
     nome_es: 'Café Tradicional 1kg',
@@ -118,6 +122,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-especial-500-grao',
+    intensidade: 6, // escala 1-10 (acidez media baixa, corpo medio alto, mais equilibrado)
     nome: 'Café Especial 500g: Grãos',
     nome_en: 'Specialty Coffee 500g: Whole Beans',
     nome_es: 'Café Especial 500g: En Grano',
@@ -138,6 +143,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-especial-1kg-grao',
+    intensidade: 6, // escala 1-10 (acidez media baixa, corpo medio alto, mais equilibrado)
     nome: 'Café Especial 1kg: Grãos',
     nome_en: 'Specialty Coffee 1kg: Whole Beans',
     nome_es: 'Café Especial 1kg: En Grano',
@@ -158,6 +164,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-especial-500-moido',
+    intensidade: 6, // escala 1-10 (acidez media baixa, corpo medio alto, mais equilibrado)
     nome: 'Café Especial 500g: Moído',
     nome_en: 'Specialty Coffee 500g: Ground',
     nome_es: 'Café Especial 500g: Molido',
@@ -178,6 +185,7 @@ const PRODUCTS = [
   },
   {
     id: 'cafe-especial-1kg-moido',
+    intensidade: 6, // escala 1-10 (acidez media baixa, corpo medio alto, mais equilibrado)
     nome: 'Café Especial 1kg: Moído',
     nome_en: 'Specialty Coffee 1kg: Ground',
     nome_es: 'Café Especial 1kg: Molido',
