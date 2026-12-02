@@ -250,7 +250,11 @@ const PRODUCTS = [
     categorias: ['sache'],
     pesoGramas: 30,
     img: 'assets/produto-drip-coffee.jpg',
-    imgs: ['assets/produto-drip-coffee.jpg']
+    imgs: ['assets/produto-drip-coffee.jpg'],
+    // Mesma chave de tradução do selo da ficha (pdSeloMaisVendido em
+    // drip-coffee.html) -- só esse produto tem o selo hoje, decisão já
+    // tomada ali; o grid principal nunca mostrava esse selo, só a ficha.
+    badge: 'mais_vendido'
   },
   // Combos — pesoGramas conferido na balança pelo dono (não é mais estimativa).
   {
