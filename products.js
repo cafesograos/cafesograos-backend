@@ -34,6 +34,7 @@ const PRODUCTS = [
     precoOriginal: 22.00,
     categorias: ['tradicional'],
     pesoGramas: 280,
+    pesoExibicaoGramas: 250, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-tradicional-250.jpg',
     imgs: ['assets/produto-tradicional-250.jpg']
   },
@@ -55,6 +56,7 @@ const PRODUCTS = [
     categorias: ['kits'],
     badge: 'Kit',
     pesoGramas: 400,
+    pesoExibicaoGramas: 250, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-tradicional-250-copo.jpg',
     imgs: ['assets/produto-tradicional-250-copo.jpg']
   },
@@ -97,6 +99,7 @@ const PRODUCTS = [
     precoOriginal: 33.00,
     categorias: ['tradicional'],
     pesoGramas: 550,
+    pesoExibicaoGramas: 500, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-tradicional-500.jpg',
     imgs: ['assets/produto-tradicional-500.jpg']
   },
@@ -117,6 +120,7 @@ const PRODUCTS = [
     precoOriginal: 66.00,
     categorias: ['tradicional'],
     pesoGramas: 1050,
+    pesoExibicaoGramas: 1000, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-tradicional-500.jpg',
     imgs: ['assets/produto-tradicional-500.jpg']
   },
@@ -138,6 +142,7 @@ const PRODUCTS = [
     categorias: ['especial'],
     badge: '84 SCA',
     pesoGramas: 550,
+    pesoExibicaoGramas: 500, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-especial-500.jpg',
     imgs: ['assets/produto-especial-500.jpg', 'assets/laudo-cafe-especial.jpg']
   },
@@ -159,6 +164,7 @@ const PRODUCTS = [
     categorias: ['especial'],
     badge: '84 SCA',
     pesoGramas: 1050,
+    pesoExibicaoGramas: 1000, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-especial-500.jpg',
     imgs: ['assets/produto-especial-500.jpg', 'assets/laudo-cafe-especial.jpg']
   },
@@ -180,6 +186,7 @@ const PRODUCTS = [
     categorias: ['especial'],
     badge: '84 SCA',
     pesoGramas: 550,
+    pesoExibicaoGramas: 500, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-especial-500.jpg',
     imgs: ['assets/produto-especial-500.jpg', 'assets/laudo-cafe-especial.jpg']
   },
@@ -201,6 +208,7 @@ const PRODUCTS = [
     categorias: ['especial'],
     badge: '84 SCA',
     pesoGramas: 1050,
+    pesoExibicaoGramas: 1000, // peso liquido anunciado (pesoGramas acima inclui embalagem, e e so pra frete)
     img: 'assets/produto-especial-500.jpg',
     imgs: ['assets/produto-especial-500.jpg', 'assets/laudo-cafe-especial.jpg']
   },
