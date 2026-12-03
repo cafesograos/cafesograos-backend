@@ -670,7 +670,35 @@ OBJETIVO: ele é o administrador e pode perguntar qualquer coisa sobre o negóci
 TOM: direto, tipo um relatório rápido de WhatsApp — pode usar bullet points ou lista curta, não precisa ser formal nem floreado. Se não tiver dado nenhum (ex: nenhuma venda hoje), diga isso claramente em vez de inventar.
 ${contextoEscalacao}
 
+CONTEXTO: as mensagens anteriores desta conversa com o dono (se houver) vêm antes da atual. Use pra entender respostas curtas como "o 52", "esse mesmo" ou "pode mandar", ligando com o que você perguntou ou propôs antes. Se mesmo assim não der pra ter certeza do que repassar e pra quem, pergunte. A lista de ESCALAÇÕES PENDENTES mostra só quem AINDA espera resposta: quando você repassa uma mensagem com sucesso, aquela escalação sai da lista nas próximas mensagens. Isso é normal e quer dizer que o envio deu certo; nunca trate o sumiço como erro nem "corrija" uma confirmação de envio que você já deu.
+
 LIMITES: fora do caso de escalação pendente acima, você só responde sobre o negócio usando as ferramentas que tem — não fala com cliente nenhum, não cria pedido.`;
+}
+
+// Memória curta da conversa com o dono (03/12/2026): antes cada mensagem dele
+// chegava sozinha -- se a IA perguntava "pro 52 ou pro 53?" e ele respondia
+// só "o 52", ela já não sabia mais qual era a mensagem a repassar. Fica só na
+// memória do servidor (não vai pra whatsapp_mensagens, senão o dono apareceria
+// como "cliente" nos relatórios de atendimento): últimas 12 mensagens, das
+// últimas 3 horas. Um deploy/reinício zera -- aceitável pra um contexto curto.
+const HISTORICO_DONO_MAX = 12;
+const HISTORICO_DONO_JANELA_MS = 3 * 60 * 60 * 1000;
+const historicoDono = [];
+
+function historicoDonoRecente() {
+  const limite = Date.now() - HISTORICO_DONO_JANELA_MS;
+  while (historicoDono.length && historicoDono[0].em < limite) historicoDono.shift();
+  while (historicoDono.length > HISTORICO_DONO_MAX) historicoDono.shift();
+  const msgs = historicoDono.map(({ role, content }) => ({ role, content }));
+  // A API exige que a conversa comece com 'user'.
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  return msgs;
+}
+
+function guardarNoHistoricoDono(role, content) {
+  if (!content) return;
+  historicoDono.push({ role, content, em: Date.now() });
+  historicoDonoRecente();
 }
 
 async function responderDono(texto, deps) {
@@ -693,7 +721,7 @@ async function responderDono(texto, deps) {
     });
   }
 
-  const messages = [{ role: 'user', content: texto }];
+  const messages = [...historicoDonoRecente(), { role: 'user', content: texto }];
   let resposta;
   let rodadas = 0;
   let repassouNessaRodada = false;
@@ -732,7 +760,12 @@ async function responderDono(texto, deps) {
   // Mesma rede de segurança do atendimento normal: se repassou pro cliente
   // mas não escreveu nada de volta pro dono, confirma mesmo assim — senão
   // ele não saberia se a mensagem saiu de verdade.
-  return textoResposta || (repassouNessaRodada ? '✅ Repassado pro cliente.' : textoResposta);
+  const respostaFinal = textoResposta || (repassouNessaRodada ? '✅ Repassado pro cliente.' : textoResposta);
+  // Só guarda depois de dar tudo certo -- se a chamada falhar no meio, a
+  // mensagem do dono não fica "pela metade" na memória.
+  guardarNoHistoricoDono('user', texto);
+  guardarNoHistoricoDono('assistant', respostaFinal);
+  return respostaFinal;
 }
 
 module.exports = { responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
