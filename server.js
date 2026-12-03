@@ -732,13 +732,14 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       if (!cuponsEncontrados.length) {
         return res.status(400).json({ error: 'Cupom inválido ou inativo.', campo: 'cupom', codigo: 'cupom_invalido' });
       }
-      // Limite de 1 uso do MESMO cupom por CPF (pedido pending/approved já
-      // existente com esse par) — a trava de verdade é o índice único
-      // idx_orders_influencer_coupon_cpf (ver db.js); esta consulta só evita
-      // o caso comum sem precisar lidar com erro de corrida na maioria das
-      // vezes, mesmo raciocínio do cupom de boas-vindas logo abaixo.
+      // Limite de 1 uso do MESMO cupom por CPF (pedido pending/approved/
+      // rejected já existente com esse par) — a trava de verdade é o índice
+      // único idx_orders_influencer_coupon_cpf_v2 (ver db.js, inclui 'rejected'
+      // pelo mesmo motivo explicado lá); esta consulta só evita o caso comum
+      // sem precisar lidar com erro de corrida na maioria das vezes, mesmo
+      // raciocínio do cupom de boas-vindas logo abaixo.
       const { rows: cupomJaUsado } = await pool.query(
-        `SELECT 1 FROM orders WHERE influencer_coupon_id = $1 AND customer_cpf = $2 AND status IN ('pending', 'approved') LIMIT 1`,
+        `SELECT 1 FROM orders WHERE influencer_coupon_id = $1 AND customer_cpf = $2 AND status IN ('pending', 'approved', 'rejected') LIMIT 1`,
         [cuponsEncontrados[0].id, cpfDigits]
       );
       if (cupomJaUsado.length) {
@@ -789,16 +790,17 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
         // O "NOT EXISTS" evita o cupom ser aplicado em dois pedidos ao mesmo
         // tempo (ex.: duas abas de checkout abertas antes de pagar qualquer
         // uma): um cupom já travado por outro pedido ainda não finalizado
-        // (pending/approved) não aparece de novo aqui. O índice único em
-        // orders(discount_id) (ver db.js) é quem garante isso de verdade
-        // mesmo numa corrida bem no limite — essa consulta só evita o caso
-        // comum, sem precisar lidar com erro de corrida na maioria das vezes.
+        // (pending/approved/rejected) não aparece de novo aqui. O índice
+        // único em orders(discount_id) (ver db.js, inclui 'rejected' pelo
+        // mesmo motivo explicado lá) é quem garante isso de verdade mesmo
+        // numa corrida bem no limite — essa consulta só evita o caso comum,
+        // sem precisar lidar com erro de corrida na maioria das vezes.
         const { rows: cupons } = await pool.query(
           `SELECT d.* FROM discounts d
            WHERE LOWER(TRIM(d.customer_email)) = LOWER(TRIM($1))
              AND d.used_at IS NULL AND d.expires_at > now()
              AND NOT EXISTS (
-               SELECT 1 FROM orders o WHERE o.discount_id = d.id AND o.status IN ('pending', 'approved')
+               SELECT 1 FROM orders o WHERE o.discount_id = d.id AND o.status IN ('pending', 'approved', 'rejected')
              )
            ORDER BY d.created_at DESC LIMIT 1`,
           [cliente.email]
@@ -994,39 +996,47 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
 async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
   if (!pool || !preferenceId) return null;
 
+  // UPDATE condicional atômico, igual pra qualquer status novo: nunca REBAIXA
+  // um pedido já aprovado. Pro próprio 'approved', isso evita duplicar
+  // cupom/e-mail/WhatsApp quando o provedor reenvia a mesma notificação
+  // quase ao mesmo tempo (reconciliação automática rodando junto com o
+  // webhook, por exemplo) — fazer o SELECT do status antigo numa query
+  // separada do UPDATE deixava uma janela onde as duas chamadas liam
+  // 'pending' antes de qualquer uma escrever 'approved'. Pra qualquer outro
+  // status (ex. 'rejected' chegando por um webhook de payment_failed de uma
+  // tentativa antiga, depois que uma tentativa seguinte no mesmo link já foi
+  // aprovada), a mesma condição evita apagar essa aprovação de verdade só
+  // por causa da ordem de chegada de duas notificações da InfinitePay pro
+  // mesmo order_nsu. Uma única query pros dois casos -- antes duplicada,
+  // tirando exatamente a duplicação que o comentário desta função promete evitar.
+  // rejected_at só reinicia quando o payment_id (a transação) muda de
+  // verdade -- "payment_id IS DISTINCT FROM $2" do lado direito do SET
+  // sempre lê o valor ANTIGO da coluna (semântica padrão do Postgres pra
+  // UPDATE, mesmo quando essa mesma coluna também está sendo escrita na
+  // mesma instrução). Sem isso, duas situações bem diferentes ficavam
+  // tratadas igual: a InfinitePay reenviando a MESMA notificação de
+  // payment_failed (mesmo transaction_nsu) não pode empurrar o prazo de 1h
+  // pra frente a cada reenvio (senão o cupom nunca libera de um pedido
+  // genuinamente morto); mas uma tentativa NOVA de pagamento no mesmo link
+  // (transaction_nsu diferente, cartão diferente) que TAMBÉM falhou merece
+  // reiniciar o prazo do zero -- é um fracasso novo, não o mesmo de antes.
+  const { rows } = await pool.query(
+    `UPDATE orders SET status = $1, payment_id = $2,
+       rejected_at = CASE WHEN $1 = 'rejected' THEN
+         CASE WHEN payment_id IS DISTINCT FROM $2 THEN now() ELSE COALESCE(rejected_at, now()) END
+       ELSE rejected_at END
+     WHERE preference_id = $3 AND status IS DISTINCT FROM 'approved'
+     RETURNING *`,
+    [novoStatus, paymentId != null ? String(paymentId) : null, preferenceId]
+  );
   let order;
   let virouApprovedAgora = false;
-
-  if (novoStatus === 'approved') {
-    // UPDATE condicional atômico: só conta como "virou aprovado agora" se o
-    // status anterior não já era 'approved'. O provedor pode reenviar a
-    // mesma notificação, inclusive quase ao mesmo tempo (reconciliação
-    // automática rodando junto com o webhook, por exemplo) — fazer o SELECT
-    // do status antigo numa query separada do UPDATE deixava uma janela
-    // onde as duas chamadas liam 'pending' antes de qualquer uma escrever
-    // 'approved', e as duas geravam cupom/e-mail/WhatsApp duplicados. Com a
-    // condição dentro do próprio UPDATE, o lock de linha da primeira
-    // chamada serializa a segunda, que só reavalia a condição depois do
-    // commit da primeira — aí já encontra 'approved' e não bate 0 linhas.
-    const { rows } = await pool.query(
-      `UPDATE orders SET status = $1, payment_id = $2
-       WHERE preference_id = $3 AND status IS DISTINCT FROM 'approved'
-       RETURNING *`,
-      [novoStatus, String(paymentId), preferenceId]
-    );
-    if (rows[0]) {
-      order = rows[0];
-      virouApprovedAgora = true;
-    } else {
-      const { rows: atual } = await pool.query('SELECT * FROM orders WHERE preference_id = $1', [preferenceId]);
-      order = atual[0] || null;
-    }
+  if (rows[0]) {
+    order = rows[0];
+    virouApprovedAgora = novoStatus === 'approved';
   } else {
-    const { rows } = await pool.query(
-      `UPDATE orders SET status = $1, payment_id = $2 WHERE preference_id = $3 RETURNING *`,
-      [novoStatus, String(paymentId), preferenceId]
-    );
-    order = rows[0] || null;
+    const { rows: atual } = await pool.query('SELECT * FROM orders WHERE preference_id = $1', [preferenceId]);
+    order = atual[0] || null;
   }
 
   if (!order) return null;
@@ -1045,20 +1055,19 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
     if (order.discount_id) {
       await pool.query('UPDATE discounts SET used_at = now() WHERE id = $1', [order.discount_id]);
     }
-    // Caso resíduo extremamente raro (ver comentário em
-    // liberarCupomDePendentesAbandonados): esse pedido ficou pending mais de
-    // 7 dias, teve o cupom liberado, e MESMO ASSIM acabou aprovado agora —
-    // o uso do cupom de boas-vindas (acima) ou a comissão do influenciador
-    // (que depende de influencer_coupon_id, já NULL nesse ponto) não vão ser
-    // registrados. Nunca aconteceu até hoje (nenhum método de pagamento daqui
-    // demora dias pra confirmar), mas se acontecer precisa de conferência
-    // manual, não pode só desaparecer sem rastro.
+    // Caso resíduo raro (ver comentário em liberarCupomDePendentesAbandonados):
+    // esse pedido ficou pending (mais de 7 dias) ou rejected (mais de
+    // PRAZO_LIBERAR_CUPOM_REJECTED_HORAS) tempo suficiente pro cupom ter
+    // sido liberado, e MESMO ASSIM acabou aprovado agora — o uso do cupom
+    // de boas-vindas (acima) ou a comissão do influenciador (que depende de
+    // influencer_coupon_id, já NULL nesse ponto) não vão ser registrados.
+    // Precisa de conferência manual, não pode só desaparecer sem rastro.
     if (order.cupom_liberado_por_abandono) {
       // Try/catch isolado (mesmo motivo dos e-mails logo abaixo): isso é só
       // um alerta extra, nunca pode impedir o resto da aprovação (e-mail,
       // WhatsApp) de rodar se o próprio Sentry falhar por algum motivo.
       try {
-        const msg = `[cupom] Pedido #${order.id} foi aprovado DEPOIS de ter o cupom liberado por abandono (pending > 7 dias) — confira na mão se precisa creditar cupom de boas-vindas ou comissão de influenciador perdidos.`;
+        const msg = `[cupom] Pedido #${order.id} foi aprovado DEPOIS de ter o cupom liberado por abandono (pending > ${PRAZO_DESISTENCIA_PENDING_DIAS} dias, ou rejected > ${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS}h) — confira na mão se precisa creditar cupom de boas-vindas ou comissão de influenciador perdidos.`;
         console.error(msg);
         Sentry.captureMessage(msg, { level: 'error', extra: { orderId: order.id, preferenceId } });
       } catch (err) {
@@ -1111,25 +1120,99 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
 // confiamos nele sozinho — sempre confirmamos com uma chamada nossa pra
 // /payment_check antes de aprovar o pedido, e conferimos se o valor pago bate
 // com o total salvo (mesmo cuidado que já temos em /api/create-preference).
+// Compara o que a InfinitePay confirma como pago (status.amount, em
+// centavos) com o total salvo do pedido (em reais) -- único lugar com essa
+// régua (compara com "amount", o valor que pedimos pra cobrar na criação do
+// link, nunca "paid_amount", o que o cliente efetivamente pagou; em
+// parcelamento com taxa repassada ao cliente, paid_amount vem MAIOR que o
+// total de propósito, e comparar com ele faria um pagamento aprovado de
+// verdade nunca bater). Usado tanto pelo webhook quanto pela reconciliação
+// automática (reconciliarPedidosPendentes mais abaixo) pra nunca divergir
+// sobre o que conta como "bateu".
+function valorPagoBateComTotal(status, total) {
+  return Math.abs(Number(status.amount) / 100 - Number(total)) < 0.01;
+}
+
+// Tenta aprovar o pedido a partir de uma resposta de payment_check já obtida
+// — extraído do handler do webhook pra ser chamado tanto na checagem inicial
+// quanto numa reconfirmação atrasada (ver /webhook-infinitepay abaixo), sem
+// duplicar a lógica de comparação de valor/aprovação nos dois lugares.
+// Devolve true se aprovou (ou se o valor não bateu — nesse caso já loga e
+// alerta sozinho), false se o pagamento não está confirmado como pago.
+async function tentarAprovarPedidoComStatus(orderNsu, transactionNsu, status) {
+  if (!(status.success && status.paid)) return false;
+  const { rows } = await pool.query('SELECT total FROM orders WHERE preference_id = $1', [orderNsu]);
+  const pedido = rows[0];
+  if (pedido && valorPagoBateComTotal(status, pedido.total)) {
+    await atualizarStatusPedido(orderNsu, 'approved', transactionNsu);
+  } else if (pedido) {
+    const msg = `[webhook-infinitepay] Valor cobrado (R$ ${Number(status.amount) / 100}) não bate com o total do pedido ${orderNsu} (R$ ${pedido.total}) — não aprovado automaticamente.`;
+    console.error(msg);
+    Sentry.captureMessage(msg, { level: 'warning', extra: { orderNsu, transactionNsu, cobrado: status.amount, total: pedido.total } });
+  } else {
+    // payment_check confirmou pago, mas esse order_nsu não existe em orders
+    // nenhuma -- nunca deveria acontecer (webhook de verdade só chega pra
+    // link que a gente mesmo criou), então vale alerta em vez de passar
+    // batido: tanto pode ser um pagamento de verdade que a gente nunca vai
+    // conseguir vincular a nenhum pedido, quanto notificação de outro
+    // ambiente/integração testando essa mesma URL.
+    const msg = `[webhook-infinitepay] payment_check confirmou pagamento pro order_nsu ${orderNsu}, mas não existe pedido nenhum com esse preference_id.`;
+    console.error(msg);
+    Sentry.captureMessage(msg, { level: 'error', extra: { orderNsu, transactionNsu } });
+  }
+  return true;
+}
+
+// SEGURANÇA (anotado, não resolvido de vez): esse webhook não tem assinatura
+// (a própria InfinitePay não oferece uma -- ver comentário acima da rota),
+// então quem souber o order_nsu de um pedido alheio (UUID aleatório, não é
+// adivinhável por força bruta, mas pode vazar por print/link compartilhado)
+// podia forjar um POST com transaction_nsu inventado -- o payment_check
+// genuinamente responde "não pago" pra transação que não existe, igual
+// responderia pra uma recusa de verdade (a InfinitePay não documenta um jeito
+// de diferenciar os dois casos), e o pedido de outra pessoa seria marcado
+// 'rejected' à toa. A rede de segurança que já existe (reconciliarPedidosPendentes
+// tentando reaprovar por 1h, e o alerta cupom_liberado_por_abandono em
+// atualizarStatusPedido) cobre esse caso também, não só o de atraso de
+// propagação: se o pedido forjado na verdade tiver sido/for pago, a
+// reconciliação corrige sozinha dentro de 1h e o Sentry avisa se algum
+// cupom já tiver sido liberado por engano nesse meio tempo.
 app.post('/webhook-infinitepay', webhookLimiter, async (req, res) => {
   const { order_nsu, transaction_nsu, invoice_slug } = req.body || {};
   try {
     if (order_nsu && pool) {
       const status = await consultarStatusPagamento({ orderNsu: order_nsu, transactionNsu: transaction_nsu, slug: invoice_slug });
-      if (status.success && status.paid) {
-        const { rows } = await pool.query('SELECT total FROM orders WHERE preference_id = $1', [order_nsu]);
-        const pedido = rows[0];
-        // Compara com "amount" (o valor que nós pedimos pra cobrar na criação
-        // do link), não "paid_amount" (o que o cliente efetivamente pagou) —
-        // em parcelamento com taxa repassada ao cliente, paid_amount vem MAIOR
-        // que o total do pedido de propósito, e comparar com ele faria um
-        // pagamento aprovado de verdade nunca bater e ficar pending pra sempre.
-        if (pedido && Math.abs(Number(status.amount) / 100 - Number(pedido.total)) < 0.01) {
-          await atualizarStatusPedido(order_nsu, 'approved', transaction_nsu);
-        } else if (pedido) {
-          const msg = `[webhook-infinitepay] Valor cobrado (R$ ${Number(status.amount) / 100}) não bate com o total do pedido ${order_nsu} (R$ ${pedido.total}) — não aprovado automaticamente.`;
-          console.error(msg);
-          Sentry.captureMessage(msg, { level: 'warning', extra: { orderNsu: order_nsu, transactionNsu: transaction_nsu, cobrado: status.amount, total: pedido.total } });
+      const aprovou = await tentarAprovarPedidoComStatus(order_nsu, transaction_nsu, status);
+      if (!aprovou) {
+        // Webhook chegou (só pode ser por causa de um dos 2 eventos que
+        // assinamos na criação do link -- paid ou payment_failed, ver
+        // criarLinkPagamento em infinitepay.js; "canceled" de propósito NÃO
+        // está nessa lista, ver comentário lá) mas o payment_check confirma
+        // que não foi pago de verdade: só pode ter sido payment_failed,
+        // nunca "ainda não tentou" (diferente da reconciliação automática,
+        // que poll pending sem gatilho nenhum e por isso NUNCA marca como
+        // recusado -- ver liberarCupomDePendentesAbandonados).
+        // Sem isso, pagamento recusado (cartão negado etc.) deixava o
+        // pedido "pending" pra sempre, e sucesso.html mandava o cliente pra
+        // pendente.html ("vamos avisar quando aprovar") em vez de
+        // falha.html ("não foi possível, tente de novo") -- mensagem
+        // enganosa pra quem teve o cartão recusado de vez.
+        //
+        // Reconfirma de novo depois de alguns segundos antes de desistir de
+        // vez: a documentação da InfinitePay não garante que o payment_check
+        // já reflita no mesmo instante um "paid" que acabou de disparar o
+        // webhook (ex.: o próprio evento "paid" chegando com o lado de
+        // leitura ainda um passo atrás) -- sem essa segunda checagem, uma
+        // simples demora de propagação virava uma recusa definitiva e
+        // incorreta pra um pagamento que na verdade tinha sido aprovado. Se
+        // a reconfirmação confirmar pago, aprova igual à checagem inicial
+        // (mesma função, sem duplicar a lógica); nunca rebaixa um pedido já
+        // aprovado de qualquer forma (guard dentro de atualizarStatusPedido).
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const statusConfirmacao = await consultarStatusPagamento({ orderNsu: order_nsu, transactionNsu: transaction_nsu, slug: invoice_slug });
+        const aprovouNaReconfirmacao = await tentarAprovarPedidoComStatus(order_nsu, transaction_nsu, statusConfirmacao);
+        if (!aprovouNaReconfirmacao) {
+          await atualizarStatusPedido(order_nsu, 'rejected', transaction_nsu);
         }
       }
     } else {
@@ -1203,6 +1286,26 @@ app.post('/webhook-whatsapp', (req, res) => {
 // Compartilhado aqui (não repetido como literal 2x) pra nunca dessincronizar.
 const PRAZO_DESISTENCIA_PENDING_DIAS = 7;
 
+// Prazo bem mais curto pra 'rejected' (horas, não dias) -- diferente de um
+// 'pending' abandonado (que pode genuinamente nunca ter sido tentado), um
+// 'rejected' já passou pelas 2 checagens do webhook (ver
+// /webhook-infinitepay): a dúvida real aqui é só dar tempo de
+// reconciliarPedidosPendentes (a cada 15 min) corrigir uma recusa por
+// engano, não ficar esperando dias. Usado em DOIS lugares que precisam
+// desistir JUNTOS, nunca um antes do outro (mesmo raciocínio do
+// PRAZO_DESISTENCIA_PENDING_DIAS acima pro par pending): até esse prazo,
+// reconciliarPedidosPendentes continua tentando reaprovar um 'rejected';
+// só depois desse mesmo prazo é que liberarCupomDePendentesAbandonados
+// libera o cupom dele. Se o cupom fosse liberado ANTES da reconciliação
+// desistir, uma correção tardia (pedido rejected por engano que na verdade
+// foi pago) podia achar o cupom já reaproveitado por outro pedido e travar
+// na violação do índice único, ou perder a comissão em silêncio. Contado a
+// partir de orders.rejected_at (quando esse pedido específico virou
+// 'rejected'), nunca de created_at -- um pedido que ficou pending por dias
+// e só recusou agora não pode contar como "velho" só porque created_at já é
+// antigo.
+const PRAZO_LIBERAR_CUPOM_REJECTED_HORAS = 1;
+
 // Rede de segurança pro caso do webhook acima nunca chegar até nós (soluço de
 // rede, InfinitePay fora do ar no momento do aviso, etc.) — sem isso, um
 // pedido pago de verdade ficava "pending" pra sempre e ninguém via, só quem
@@ -1216,13 +1319,28 @@ async function reconciliarPedidosPendentes() {
   let rows;
   try {
     ({ rows } = await pool.query(
-      `SELECT preference_id, total FROM orders
-       WHERE status = 'pending'
-         AND created_at < now() - interval '30 minutes'
-         AND created_at > now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'`
+      // 'rejected' entra na mesma rede de segurança que 'pending' sempre
+      // teve aqui: o webhook marca 'rejected' depois de só 2 checagens
+      // (inicial + reconfirmação de 3s, ver /webhook-infinitepay) -- se as
+      // duas pegarem a InfinitePay num instante de propagação atrasada
+      // (ex. "paid" de verdade que ainda não refletiu no payment_check),
+      // sem isso esse pedido pago ficaria preso em 'rejected' pra sempre,
+      // já que nenhuma outra rotina reconsulta pedido que não seja
+      // 'pending'. Janela de 'rejected' (a partir de rejected_at, não
+      // created_at) tem que ser a MESMA PRAZO_LIBERAR_CUPOM_REJECTED_HORAS
+      // que liberarCupomDePendentesAbandonados usa pra soltar o cupom desse
+      // pedido -- as duas precisam desistir junto: se essa reconciliação
+      // continuasse tentando depois que o cupom já foi solto (ex. os 7 dias
+      // de 'pending'), uma correção tardia aprovaria um pedido cujo cupom já
+      // tinha sido reaproveitado por outro, travando a aprovação de vez
+      // (violação do índice único) ou perdendo a comissão em silêncio --
+      // exatamente o problema que as duas janelas juntas existem pra evitar.
+      `SELECT preference_id, total, status, payment_id FROM orders
+       WHERE (status = 'pending' AND created_at < now() - interval '30 minutes' AND created_at > now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days')
+          OR (status = 'rejected' AND rejected_at > now() - interval '${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS} hours')`
     ));
   } catch (err) {
-    console.error('[reconciliação] Erro ao buscar pedidos pending:', err.message);
+    console.error('[reconciliação] Erro ao buscar pedidos pending/rejected:', err.message);
     Sentry.captureException(err, { extra: { origem: 'reconciliacao-pendentes-query' } });
     return;
   }
@@ -1242,17 +1360,24 @@ async function reconciliarPedidosPendentes() {
   const falhasPorMensagem = new Map();
   for (const pedido of rows) {
     try {
-      const status = await consultarStatusPagamento({ orderNsu: pedido.preference_id });
+      // pedido.payment_id guarda o transaction_nsu da última tentativa (só
+      // pra 'rejected' -- 'pending' nunca teve nenhuma tentativa de verdade
+      // ainda, payment_id fica null, e omitir é o mesmo de sempre pra esse
+      // caso). Passar junto quando existe deixa a consulta mais precisa que
+      // só order_nsu, que a própria documentação da InfinitePay diz não
+      // bastar sozinho.
+      const status = await consultarStatusPagamento({ orderNsu: pedido.preference_id, transactionNsu: pedido.payment_id || undefined });
       if (!status.success || !status.paid) continue;
 
-      // Mesma régua do webhook: compara com "amount" (o que pedimos pra
-      // cobrar), não "paid_amount" (o que o cliente pagou de fato, que vem
-      // maior em parcelamento com taxa repassada).
+      // Mesma régua do webhook (valorPagoBateComTotal, acima): compara com
+      // "amount" (o que pedimos pra cobrar), não "paid_amount" (o que o
+      // cliente pagou de fato, que vem maior em parcelamento com taxa
+      // repassada) -- extraída pros dois lugares nunca divergirem.
       const amountReais = Number(status.amount) / 100;
-      if (Math.abs(amountReais - Number(pedido.total)) < 0.01) {
+      if (valorPagoBateComTotal(status, pedido.total)) {
         await atualizarStatusPedido(pedido.preference_id, 'approved', 'reconciliacao-automatica');
         aprovados++;
-        const msg = `[reconciliação] Pedido ${pedido.preference_id} estava "pending" mas já tinha sido pago de verdade (webhook provavelmente falhou) — aprovado automaticamente.`;
+        const msg = `[reconciliação] Pedido ${pedido.preference_id} estava "${pedido.status}" mas já tinha sido pago de verdade (webhook provavelmente falhou, ou tinha sido marcado recusado por engano) — aprovado automaticamente.`;
         console.log(msg);
         Sentry.captureMessage(msg, { level: 'warning' });
       } else {
@@ -1282,7 +1407,7 @@ async function reconciliarPedidosPendentes() {
       });
     }
   }
-  console.log(`[reconciliação] Rodou: ${rows.length} pedido(s) pending checado(s), ${aprovados} aprovado(s) automaticamente${falhasNaConsulta > 0 ? `, ${falhasNaConsulta} falha(s) ao consultar` : ''}.`);
+  console.log(`[reconciliação] Rodou: ${rows.length} pedido(s) pending/rejected checado(s), ${aprovados} aprovado(s) automaticamente${falhasNaConsulta > 0 ? `, ${falhasNaConsulta} falha(s) ao consultar` : ''}.`);
 }
 
 // Pedido "pending" nunca é limpo do banco (nem reconciliarPedidosPendentes
@@ -1290,34 +1415,38 @@ async function reconciliarPedidosPendentes() {
 // pagou, de propósito: um "não pago" agora pode muito bem virar pago daqui
 // a pouco, ex. Pix ainda confirmando). Isso é inofensivo pro pedido em si,
 // mas trava pra sempre a RESERVA do cupom usado nele: o índice único
-// idx_orders_discount_reservado/idx_orders_influencer_coupon_cpf (db.js)
+// idx_orders_discount_reservado_v2/idx_orders_influencer_coupon_cpf_v2 (db.js)
 // e a consulta equivalente em /api/create-preference olham
-// "status IN ('pending','approved')" — um carrinho abandonado com cupom
-// aplicado nunca sai dessa lista. Resultado real: o cupom automático de 5%
-// de um cliente recorrente "some" sem aviso numa compra seguinte (o sistema
-// simplesmente não encontra mais cupom disponível pra aplicar, e cobra
-// cheio), e um cupom de influenciador aplicado por engano/desistência trava
-// aquele CPF nesse cupom pra sempre, com a mensagem (falsa) "já usado".
+// "status IN ('pending','approved','rejected')" — um carrinho abandonado
+// (ou uma tentativa marcada 'rejected' pelo webhook, ver /webhook-infinitepay)
+// com cupom aplicado nunca sai dessa lista sozinho. Resultado real sem essa
+// função: o cupom automático de 5% de um cliente recorrente "some" sem
+// aviso numa compra seguinte (o sistema simplesmente não encontra mais
+// cupom disponível pra aplicar, e cobra cheio), e um cupom de influenciador
+// aplicado por engano/desistência trava aquele CPF nesse cupom pra sempre,
+// com a mensagem (falsa) "já usado".
 //
-// Em vez de cancelar o PEDIDO (mudaria o status, que outras rotinas
-// dependem dele continuar 'pending' por dias — ex.
-// processarFilaCobrancaPagamentoPendente manda WhatsApp de ajuda em +24h/
-// +2d/+5d pra quem ainda está "pending"), só libera a RESERVA do cupom —
-// o pedido continua pending pra sempre do mesmo jeito de antes, só os 2
-// campos de cupom é que somem dele. UPDATE condicional (AND status =
-// 'pending') torna a corrida com uma aprovação chegando bem nessa hora
-// inofensiva: se o pedido acabou de virar 'approved' um instante antes, a
-// condição não bate nenhuma linha.
+// Em vez de cancelar/alterar mais o PEDIDO (outras rotinas dependem dele
+// continuar 'pending' por dias — ex. processarFilaCobrancaPagamentoPendente
+// manda WhatsApp de ajuda em +24h/+2d/+5d pra quem ainda está "pending"),
+// só libera a RESERVA do cupom — o pedido continua com o mesmo status de
+// antes, só os 2 campos de cupom é que somem dele. UPDATE condicional (AND
+// status IN ('pending','rejected')) torna a corrida com uma aprovação
+// chegando bem nessa hora inofensiva: se o pedido acabou de virar 'approved'
+// um instante antes, a condição não bate nenhuma linha.
 //
 // Prazo de 7 dias -- tem que ser o MESMO prazo que reconciliarPedidosPendentes
-// usa pra desistir de checar um pending (created_at > now() - interval
-// '7 days' na SELECT dela, lá em cima). Um prazo mais curto arriscava
-// limpar o cupom de um pedido que ainda ia ser confirmado como pago DEPOIS
-// (reconciliarPedidosPendentes roda a cada 15 min e segue tentando até
-// completar 7 dias) -- aí a aprovação chegava com discount_id/
+// usa pra desistir de checar um pending/rejected (created_at > now() -
+// interval '7 days' na SELECT dela, lá em cima). Um prazo mais curto
+// arriscava limpar o cupom de um pedido que ainda ia ser confirmado como
+// pago DEPOIS (reconciliarPedidosPendentes roda a cada 15 min e segue
+// tentando até completar 7 dias) -- aí a aprovação chegava com discount_id/
 // influencer_coupon_id já NULL, o cupom de boas-vindas nunca era marcado
 // "usado" (podendo ser resgatado de novo por engano) e a venda de um
-// influenciador sumia da comissão sem erro nenhum. Só depois que
+// influenciador sumia da comissão sem erro nenhum. Esse é exatamente o
+// cenário que fazia um pedido 'rejected' por engano (pagamento que só
+// demorou mais pra confirmar) ficar travado pra sempre se o cupom fosse
+// liberado na hora em vez de esperar esses 7 dias. Só depois que
 // reconciliarPedidosPendentes já desistiu de vez (mesmo prazo) é seguro
 // dizer que esse pedido nunca mais vai ser aprovado por esse caminho —
 // ainda assim nada IMPEDE uma aprovação ainda mais tardia (o webhook da
@@ -1334,17 +1463,32 @@ async function liberarCupomDePendentesAbandonados() {
   // allSettled (não Promise.all) -- as duas queries são independentes
   // (colunas disjuntas), então uma falhar não pode esconder o sucesso já
   // comitado da outra atrás de um catch genérico.
+  // 'rejected' entra na mesma varredura que 'pending' (02/12/2026) -- um
+  // pedido marcado 'rejected' pelo webhook também reserva o cupom até aqui
+  // (ver idx_orders_discount_reservado_v2/idx_orders_influencer_coupon_cpf_v2 em
+  // db.js), pelo mesmo motivo: dar tempo de reconciliarPedidosPendentes
+  // corrigir um 'rejected' por engano (pagamento que só demorou mais pra
+  // confirmar) antes de soltar o cupom pra outro pedido pegar. Prazo bem
+  // mais curto que 'pending' (PRAZO_LIBERAR_CUPOM_REJECTED_HORAS, contado de
+  // rejected_at) -- um cartão genuinamente recusado precisa poder tentar de
+  // novo com o MESMO cupom rápido, não esperar os 7 dias do 'pending'
+  // abandonado (que é um problema diferente: aquele pode nunca ter sido
+  // nem tentado de verdade).
   const [resultado5pct, resultadoInfluencer] = await Promise.allSettled([
     pool.query(
       `UPDATE orders SET discount_id = NULL, cupom_liberado_por_abandono = true
-       WHERE status = 'pending' AND discount_id IS NOT NULL
-         AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'
+       WHERE discount_id IS NOT NULL AND (
+         (status = 'pending' AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days')
+         OR (status = 'rejected' AND rejected_at < now() - interval '${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS} hours')
+       )
        RETURNING id`
     ),
     pool.query(
       `UPDATE orders SET influencer_coupon_id = NULL, cupom_liberado_por_abandono = true
-       WHERE status = 'pending' AND influencer_coupon_id IS NOT NULL
-         AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'
+       WHERE influencer_coupon_id IS NOT NULL AND (
+         (status = 'pending' AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days')
+         OR (status = 'rejected' AND rejected_at < now() - interval '${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS} hours')
+       )
        RETURNING id`
     )
   ]);
@@ -1366,7 +1510,7 @@ async function liberarCupomDePendentesAbandonados() {
     }
   }
   if (liberados5pct > 0 || liberadosInfluencer > 0) {
-    console.log(`[cupom] Liberou reserva de cupom de pedido(s) pending abandonado(s) há mais de ${PRAZO_DESISTENCIA_PENDING_DIAS} dias: ${liberados5pct} de boas-vindas, ${liberadosInfluencer} de influenciador.`);
+    console.log(`[cupom] Liberou reserva de cupom de pedido(s) pending (há mais de ${PRAZO_DESISTENCIA_PENDING_DIAS} dias) ou rejected (há mais de ${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS}h) abandonado(s): ${liberados5pct} de boas-vindas, ${liberadosInfluencer} de influenciador.`);
   }
 }
 
@@ -3059,7 +3203,7 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
         ` : ''}
       ` : ''}
       ${o.status === 'pending' && (Date.now() - new Date(o.created_at).getTime()) > 10 * 60 * 1000 ? `
-        <div class="pedido-detalhe" style="margin-top:8px;color:#B7791F;">⚠️ Não pago há mais de 10 min — a InfinitePay não nos avisa se o pagamento falhar, então confira no <a href="https://app.infinitepay.io/" target="_blank" rel="noopener noreferrer">painel da InfinitePay</a>${mostrarTotal ? ' pela data/valor acima' : ''}${(o.customer_phone && !ocultarPii) ? ` ou chame a pessoa no <a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}.</div>
+        <div class="pedido-detalhe" style="margin-top:8px;color:#B7791F;">⚠️ Não pago há mais de 10 min — cartão recusado já costuma marcar "Recusado" sozinho em segundos (via aviso da InfinitePay), então continuar "Não pago" por tanto tempo pode ser webhook que falhou ou pagamento travado/em análise de verdade. Confira no <a href="https://app.infinitepay.io/" target="_blank" rel="noopener noreferrer">painel da InfinitePay</a>${mostrarTotal ? ' pela data/valor acima' : ''}${(o.customer_phone && !ocultarPii) ? ` ou chame a pessoa no <a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}.</div>
       ` : ''}
       ${ocultarPii ? '' : `
       <div class="pedido-detalhe" style="margin-top:10px;"><strong>Contato:</strong> ${o.customer_email ? escapeHtml(o.customer_email) : 'sem e-mail'} · ${o.customer_phone ? `<a href="https://wa.me/55${escapeHtml(o.customer_phone.replace(/\D/g, ''))}" target="_blank" rel="noopener noreferrer">${escapeHtml(o.customer_phone)} ↗</a>` : 'sem telefone'}</div>
@@ -5403,9 +5547,13 @@ initDb().catch((err) => {
     // que o webhook da InfinitePay perdeu, sem bater demais na API deles
     // (hoje é só 1 pedido/dia em média).
     setInterval(reconciliarPedidosPendentes, 15 * 60 * 1000);
-    // Não precisa de cadência curta -- só libera cupom de pending abandonado
-    // há mais de 7 dias, mesmo intervalo (checagem a cada 1h) das outras
-    // filas "sem urgência" (ver processarFilaCobrancaPagamentoPendente acima).
-    setInterval(liberarCupomDePendentesAbandonados, 60 * 60 * 1000);
+    // Mesma cadência de reconciliarPedidosPendentes (15 min), não a 1h usada
+    // antes: PRAZO_LIBERAR_CUPOM_REJECTED_HORAS é 1h, e rodar essa função só
+    // de hora em hora atrasava a liberação de verdade em até mais 1h depois
+    // do prazo já ter passado (ex.: pedido rejeitado logo depois de uma
+    // rodada só seria pego de novo na rodada seguinte, quase 2h depois) --
+    // não tem problema nenhum chamar com mais frequência, é só um UPDATE
+    // condicional que não acha nada pra fazer na maioria das vezes.
+    setInterval(liberarCupomDePendentesAbandonados, 15 * 60 * 1000);
   }
 });

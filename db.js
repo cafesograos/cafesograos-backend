@@ -1,4 +1,8 @@
 const { Pool } = require('pg');
+// Só pro try/catch das 2 criações de índice únicas mais abaixo -- instrument.js
+// já inicializa o Sentry antes de qualquer require de server.js (inclusive
+// este arquivo), então esse require aqui só pega a mesma instância global.
+const Sentry = require('@sentry/node');
 
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
@@ -167,7 +171,7 @@ async function initDb() {
   // o mesmo código o tempo todo). O que trava o abuso (o mesmo CPF usando o
   // MESMO cupom várias vezes, por ex. o próprio influenciador se vendendo pra
   // si mesmo) é o par (cupom, CPF) em orders, não o cupom em si — ver
-  // idx_orders_influencer_coupon_cpf mais abaixo e a validação em
+  // idx_orders_influencer_coupon_cpf_v2 mais abaixo e a validação em
   // /api/create-preference (server.js).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS influencer_coupons (
@@ -186,11 +190,30 @@ async function initDb() {
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_id INTEGER;`);
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_code TEXT;`);
   // Marca quando liberarCupomDePendentesAbandonados (server.js) limpou
-  // discount_id/influencer_coupon_id desse pedido por ele estar pending há
-  // mais de 7 dias — só serve de aviso pro caso (raríssimo) de uma aprovação
-  // ainda mais tardia chegar depois disso: ver o alerta correspondente em
-  // atualizarStatusPedido.
+  // discount_id/influencer_coupon_id desse pedido por ele estar pending ou
+  // rejected há tempo demais — só serve de aviso pro caso (raríssimo) de uma
+  // aprovação ainda mais tardia chegar depois disso: ver o alerta
+  // correspondente em atualizarStatusPedido.
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cupom_liberado_por_abandono BOOLEAN DEFAULT false;`);
+  // Quando o pedido virou 'rejected' pela última vez (atualizarStatusPedido
+  // grava) — usado só pra liberarCupomDePendentesAbandonados saber contar o
+  // prazo de 'rejected' a partir de QUANDO foi recusado, não de quando foi
+  // criado: um pedido que ficou pending por dias e só recusou agora não pode
+  // liberar o cupom na mesma hora, senão não dá nem uma chance de
+  // reconciliarPedidosPendentes corrigir uma recusa por engano antes de
+  // soltar o cupom pra outro pedido pegar.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;`);
+  // Backfill: pedido 'rejected' de antes dessa coluna existir (inclusive de
+  // antes da própria InfinitePay, quando esse status podia vir de outro
+  // provedor) fica com rejected_at NULL -- sem isso, reconciliarPedidosPendentes
+  // e liberarCupomDePendentesAbandonados (ambos comparam "rejected_at > ou <
+  // algo") nunca enxergam essa linha (NULL nessas comparações dá
+  // desconhecido, não verdadeiro nem falso), e se ela tiver discount_id/
+  // influencer_coupon_id, esse cupom fica reservado pra sempre sem nenhum
+  // caminho de código que o libere. "now()" é o valor seguro: dá a esse
+  // pedido antigo a MESMA janela de 1h que um 'rejected' novo ganha, nunca
+  // libera o cupom antes da hora.
+  await pool.query(`UPDATE orders SET rejected_at = now() WHERE status = 'rejected' AND rejected_at IS NULL;`);
 
   // Contatos captados pelo formulário "deixe seu e-mail/WhatsApp" — gente que
   // visitou o site mas ainda não comprou. E-mail normalizado (minúsculo, sem
@@ -392,17 +415,80 @@ async function initDb() {
 
   // Trava de verdade contra o mesmo cupom sendo aplicado em dois pedidos ao
   // mesmo tempo (ex.: cliente abre duas abas de checkout antes de pagar
-  // qualquer uma): só pode existir 1 pedido não-finalizado (pending/approved)
-  // usando um dado discount_id. A consulta em server.js já evita isso na
-  // prática, mas esse índice é a garantia que não depende de nenhuma lógica
-  // de aplicação — nem numa corrida bem no limite.
-  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_discount_reservado ON orders (discount_id) WHERE discount_id IS NOT NULL AND status IN ('pending', 'approved');`);
+  // qualquer uma): só pode existir 1 pedido não-finalizado
+  // (pending/approved/rejected) usando um dado discount_id. A consulta em
+  // server.js já evita isso na prática, mas esse índice é a garantia que não
+  // depende de nenhuma lógica de aplicação — nem numa corrida bem no limite.
+  // 'rejected' entra na lista (02/12/2026) porque o webhook agora marca
+  // 'rejected' depois de só 2 checagens rápidas (ver /webhook-infinitepay) --
+  // sem isso, um pedido marcado 'rejected' por engano (pagamento que na
+  // verdade só demorou mais pra confirmar) liberava o cupom na hora, um
+  // SEGUNDO pedido reservava o mesmo cupom, e quando reconciliarPedidosPendentes
+  // confirmasse o pagamento do primeiro 15 min depois, a aprovação dele
+  // esbarrava numa violação desse mesmo índice (dois pedidos com o mesmo
+  // discount_id contando como reservado ao mesmo tempo) e ficava travada pra
+  // sempre. 'rejected' só sai da lista de verdade PRAZO_LIBERAR_CUPOM_REJECTED_HORAS
+  // (1h, bem mais curto que os 7 dias do 'pending' abandonado) depois, pela
+  // mesma liberarCupomDePendentesAbandonados — nunca na hora, e
+  // reconciliarPedidosPendentes desiste de tentar reaprovar um 'rejected'
+  // nesse EXATO mesmo prazo (ver comentários das duas em server.js), pra
+  // nunca sobrar um 'rejected' sendo reconsiderado depois que o cupom dele
+  // já foi solto pra outro pedido.
+  //
+  // Nome novo com sufixo "_v2" (não só mudar a definição do índice antigo):
+  // "IF NOT EXISTS" olha só o NOME, não a definição, então só precisamos do
+  // DROP do nome antigo UMA VEZ (sem ele, um banco que já tinha o índice sem
+  // 'rejected' na lista nunca ganhava a trava nova). Com o nome novo, essa
+  // troca acontece só no primeiro boot depois desse deploy -- DROP de um
+  // nome que já não existe (todo boot seguinte) não faz nada, e o CREATE
+  // do nome novo (já existente) também não. Sem o sufixo, cada boot pra
+  // sempre dropava e recriava o índice do zero -- custo à toa, e, numa
+  // janela bem curta entre o DROP e o CREATE, ficava sem nenhuma trava
+  // nenhuma (justo a que esse índice existe pra garantir). DROP e CREATE
+  // nessa ÚNICA chamada (não duas) -- o protocolo simples do Postgres roda
+  // várias instruções separadas por ";" numa chamada só como 1 transação
+  // (tudo ou nada), então não existe instante nenhum sem a trava no meio.
+  // try/catch só aqui (não no resto do arquivo): diferente de todo o resto
+  // dessas migrações, que são só ADD COLUMN/CREATE TABLE sempre seguros, essa
+  // CREATE UNIQUE pode genuinamente falhar se já existir, de antes dessa
+  // mudança, um pedido 'rejected' repetindo discount_id com outro pedido
+  // pending/approved/rejected -- o índice antigo nunca travava 'rejected'
+  // contra isso, só 'approved'/'pending'. Sem o try/catch, um erro aqui
+  // (um só pool.query jogando) derrubava TODO o resto do initDb() (tabelas
+  // e colunas que vêm depois nunca seriam criadas, pra sempre, até alguém
+  // notar e arrumar a linha duplicada na mão) -- bem pior que só não ganhar
+  // essa trava específica agora. Se falhar, a transação inteira desfaz
+  // (inclusive o DROP, já que as duas instruções rodam juntas), então o
+  // índice antigo (sem 'rejected') continua de pé -- só menos abrangente,
+  // nunca ausente.
+  try {
+    await pool.query(`
+      DROP INDEX IF EXISTS idx_orders_discount_reservado;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_discount_reservado_v2 ON orders (discount_id) WHERE discount_id IS NOT NULL AND status IN ('pending', 'approved', 'rejected');
+    `);
+  } catch (err) {
+    console.error('Erro ao criar idx_orders_discount_reservado_v2 (provável pedido "rejected" legado repetindo discount_id) -- índice antigo continua valendo, confira na mão:', err.message);
+    Sentry.captureException(err, { extra: { origem: 'migracao-idx-discount-reservado-v2' } });
+  }
 
   // Mesma ideia da trava acima, mas pro cupom de influenciador: aqui é por
   // (cupom, cpf), não só discount_id, porque o MESMO cupom precisa poder ser
   // usado por CPFs diferentes — só o par repetido (mesmo CPF usando o mesmo
-  // cupom de novo) é que não pode existir duas vezes como pending/approved.
-  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_influencer_coupon_cpf ON orders (influencer_coupon_id, customer_cpf) WHERE influencer_coupon_id IS NOT NULL AND status IN ('pending', 'approved');`);
+  // cupom de novo) é que não pode existir duas vezes como
+  // pending/approved/rejected (mesmo motivo do índice acima, mesmo
+  // raciocínio do sufixo "_v2").
+  // Mesmo try/catch do índice acima (motivo idêntico, embora bem menos
+  // provável aqui: influencer_coupon_id é campo novo, nenhum pedido de antes
+  // de hoje tinha valor nele pra colidir).
+  try {
+    await pool.query(`
+      DROP INDEX IF EXISTS idx_orders_influencer_coupon_cpf;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_influencer_coupon_cpf_v2 ON orders (influencer_coupon_id, customer_cpf) WHERE influencer_coupon_id IS NOT NULL AND status IN ('pending', 'approved', 'rejected');
+    `);
+  } catch (err) {
+    console.error('Erro ao criar idx_orders_influencer_coupon_cpf_v2 -- índice antigo continua valendo, confira na mão:', err.message);
+    Sentry.captureException(err, { extra: { origem: 'migracao-idx-influencer-coupon-cpf-v2' } });
+  }
 
   // (Corrida do brinde de boas-vindas: resolvida em server.js dentro de
   // gerarCupomBrindeSemDuplicar, no momento da APROVAÇÃO do pedido — não na
@@ -427,7 +513,7 @@ async function initDb() {
   // liberarCupomDePendentesAbandonados (server.js) faz depois de 7 dias é só
   // limpar discount_id/influencer_coupon_id DESSE pedido específico (nunca
   // o status) -- aí ele deixa de aparecer pros índices de cima
-  // (idx_orders_discount_reservado e idx_orders_influencer_coupon_cpf), sem
+  // (idx_orders_discount_reservado_v2 e idx_orders_influencer_coupon_cpf_v2), sem
   // mexer em mais nada do pedido.)
 
   console.log('Banco de dados pronto (tabelas orders, reviews, discounts, leads).');

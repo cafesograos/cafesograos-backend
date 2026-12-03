@@ -26,7 +26,33 @@ async function criarLinkPagamento({ items, customer, address, orderNsu, redirect
     }))
   };
   if (redirectUrl) body.redirect_url = redirectUrl;
-  if (webhookUrl) body.webhook_url = webhookUrl;
+  // "webhook" com array de eventos (não o "webhook_url" simples) -- o
+  // simples só avisa quando o pagamento é APROVADO (documentação da
+  // InfinitePay), então um cartão recusado nunca chegava até nós: o pedido
+  // ficava "pending" pra sempre e sucesso.html acabava mandando o cliente
+  // pra pendente.html ("vamos avisar por e-mail quando aprovar"), quando na
+  // verdade o pagamento já tinha sido recusado de vez. "paid" continua
+  // incluído pra não perder a notificação de aprovação que já funcionava.
+  //
+  // De propósito SEM "canceled": a documentação não deixa claro se esse
+  // evento cobre só cancelamento administrativo ou também o caso comum de
+  // cliente simplesmente abandonar o checkout sem nunca tentar pagar -- esse
+  // segundo caso precisa continuar "pending" (não virar "rejected"), porque
+  // é exatamente o que processarFilaCobrancaPagamentoPendente (lembrete de
+  // WhatsApp em +24h/+2d/+5d) e a janela de 7 dias do cupom automático
+  // dependem dele ser. "payment_failed" sozinho já cobre o caso que motivou
+  // essa mudança (tentativa de pagamento que foi recusada de verdade) sem
+  // esse risco.
+  //
+  // ATENÇÃO (02/12/2026): esse formato "webhook: {url, events}" vem do
+  // exemplo da documentação oficial (infinitepay.io/checkout-documentacao),
+  // nunca testado ao vivo com um pagamento de verdade aprovado depois dessa
+  // mudança. Se, depois do próximo pedido aprovado, o e-mail/WhatsApp de
+  // confirmação não sair (sinal de que "paid" parou de chegar no webhook),
+  // o primeiro suspeito é esse formato -- reverter pra `body.webhook_url =
+  // webhookUrl` (o que já funcionava antes, só sem o "payment_failed") e
+  // investigar o formato certo com o suporte da InfinitePay.
+  if (webhookUrl) body.webhook = { url: webhookUrl, events: ['paid', 'payment_failed'] };
   if (customer) body.customer = customer;
   if (address) body.address = address;
 
