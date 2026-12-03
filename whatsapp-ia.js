@@ -134,6 +134,17 @@ const TOOLS = [
     }
   },
   {
+    name: 'encaminhar_atacado',
+    description: 'Chame quando o cliente quiser comprar no atacado, em grande quantidade pra revender ou pra um negócio (cafeteria, restaurante, empório, mercado, escritório) ou pedir preço de atacado/revenda. Avisa o João, que cuida do atacado, pra ele entrar em contato com o cliente pelo WhatsApp. Não invente preço nem condição de atacado.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        motivo: { type: 'string', description: 'Resumo curto pro João: tipo de negócio, quantidade/frequência e o que o cliente quer saber (ex: "Cafeteria em Ribeirão Preto, quer ~20kg/mês de Tradicional, pediu preço").' }
+      },
+      required: ['motivo']
+    }
+  },
+  {
     name: 'registrar_descadastro',
     description: 'Chame NA HORA, sempre, quando o cliente pedir de qualquer jeito pra parar de receber mensagens da loja (ex: "não quero mais receber", "para de me mandar mensagem", "me tira da lista", "não me chama mais", "cancela essas mensagens"). Isso grava o pedido e a loja para de mandar mensagens automáticas pra ele (divulgação, lembretes, feedback). NÃO chame se ele quiser cancelar um PEDIDO/compra (isso é outra coisa: use consultar_pedido ou escalar_atendimento) nem se for só uma despedida.',
     input_schema: { type: 'object', properties: {} }
@@ -299,7 +310,9 @@ ABORDAGEM: seja consultiva, não insistente. Tire dúvida, recomende o café cer
 
 CONFIRMAÇÃO DE ITEM: só trate um produto como parte do pedido depois que o cliente confirmar de verdade que vai levá-lo — só perguntar sobre ele, comparar com outro ou discutir detalhes (ex: perguntar a gramagem do Tradicional e do Especial) não é confirmação. Se o cliente deixar claro que vai levar só um item entre os que estavam sendo discutidos (ex: perguntou sobre dois cafés e depois disse que quer só um pra degustar), aceite isso de verdade: trate como pedido fechado só daquele item e não volte a perguntar sobre o outro item, nem na mesma resposta nem nas seguintes, a não ser que o próprio cliente toque no assunto dele de novo mais pra frente na conversa. Isso não impede sugestão de complemento genuína quando fizer sentido (ex: a sugestão de frete grátis da regra REGRAS DE FRETE) — só não reintroduza um item que ele já deixou claro que não vai levar.
 
-RETIRADA NO LOCAL: se o cliente perguntar o endereço ou quiser buscar pessoalmente, informe: Araraquara/SP, na frente do Poupatempo, Edifício América. Pra avisar o Alberto disso, veja a ferramenta escalar_atendimento.
+RETIRADA NO LOCAL: se o cliente perguntar o endereço ou quiser buscar pessoalmente, informe: Araraquara/SP, na frente do Poupatempo, Edifício América, de segunda a sexta até as 18h. Pra avisar o Alberto disso, veja a ferramenta escalar_atendimento.
+
+ATACADO E REVENDA: se o cliente quiser comprar no atacado, pra revender ou pra um negócio (cafeteria, empório, restaurante etc.), chame encaminhar_atacado nessa mesma resposta e diga que quem cuida do atacado é o João, que vai chamar ele aqui no WhatsApp em breve, e que se preferir pode falar direto com o João no (16) 99628-5312. Antes de chamar, se ainda não souber, pode perguntar rapidinho o tipo de negócio e a quantidade aproximada pra passar pro João (sem atrasar: se o cliente não quiser dizer, encaminhe assim mesmo). Nunca invente preço, desconto ou condição de atacado e não use escalar_atendimento pra isso.
 
 REEMBOLSO: nunca diga que o cliente vai ter reembolso, estorno ou "dinheiro de volta", nem que a equipe vai "resolver o reembolso" — isso é decisão da equipe depois de ver o caso. Diga só que passou o caso pra equipe e que alguém vai entrar em contato pra ver o que aconteceu e a melhor solução. Não peça dados que você já tem (o telefone é o da conversa).
 
@@ -398,7 +411,7 @@ async function salvarRespostaAssistente(pool, telefone, texto) {
 }
 
 async function responderMensagem(telefone, textoCliente, deps, imagens) {
-  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, blackFridayInfo, enviarImagemPromocional } = deps;
+  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, blackFridayInfo, enviarImagemPromocional } = deps;
   if (!anthropic) throw new Error('ANTHROPIC_API_KEY não configurado.');
 
   // Carrega o histórico ANTES de salvar a mensagem atual, e monta essa
@@ -489,6 +502,13 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
         } else if (block.name === 'marcar_interesse_sem_fechamento') {
           await marcarInteresseSemFechamento(telefone, block.input?.produto_interesse || '');
           resultado = { ok: true };
+        } else if (block.name === 'encaminhar_atacado') {
+          if (notificarAtacado) {
+            await notificarAtacado(telefone, block.input?.motivo || '');
+            resultado = { ok: true };
+          } else {
+            resultado = { erro: 'Encaminhamento de atacado não disponível.' };
+          }
         } else if (block.name === 'registrar_descadastro') {
           if (registrarDescadastro) {
             await registrarDescadastro(telefone);

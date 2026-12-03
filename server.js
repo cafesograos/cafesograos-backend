@@ -4407,8 +4407,9 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         marcarInteresseSemFechamento: async (_telefone, produtoInteresse) => {
           produtoInteresseMarcado = produtoInteresse || 'não especificado';
         },
-        // Simulação nunca grava descadastro de verdade.
+        // Simulação nunca grava descadastro de verdade nem avisa o João.
         registrarDescadastro: async () => {},
+        notificarAtacado: async () => {},
         // Usa a função real (só leitura, sem risco nenhum na simulação): sem
         // isso, o teste sempre tratava o número de teste como desconhecido,
         // então nunca reproduzia como a IA trata um contato cadastrado (ex:
@@ -5282,6 +5283,22 @@ async function notificarTrocaDevolucao(telefoneCliente, motivo) {
   }
 }
 
+// Atacado/revenda (03/12/2026, pedido do dono): quem pede preço de atacado ou
+// quer revender (cafeteria, empório, mercado) vai direto pro João, que cuida
+// disso. Mesmo template aprovado da troca/devolução (aviso_atendimento_humano),
+// com o motivo deixando claro que é atacado. Se o aviso pro João falhar, cai
+// numa escalação normal pro dono -- um contato de atacado nunca pode sumir.
+async function notificarAtacadoJoao(telefoneCliente, motivo) {
+  const motivoTexto = `ATACADO/REVENDA: ${motivo || 'cliente quer comprar no atacado'}`.slice(0, 300);
+  try {
+    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoTexto });
+  } catch (err) {
+    console.error('[whatsapp-ia] falha ao avisar o João sobre atacado:', err.message);
+    Sentry.captureException(err, { extra: { telefoneCliente, motivo, etapa: 'notificar_atacado_joao' } });
+    await escalarAtendimento(telefoneCliente, `${motivoTexto} (o aviso automático pro João falhou, repassar pra ele)`);
+  }
+}
+
 // Registra que uma conversa esfriou com interesse real demonstrado, sem
 // fechar pedido — ver processarFilaFollowUpInteresse pra quando isso vira
 // mensagem de verdade pro cliente (alguns dias depois, perguntando se
@@ -5524,6 +5541,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
     const { texto: resposta, partes, esperaMs } = await responderMensagem(telefone, texto, {
       pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento,
       registrarDescadastro: registrarDescadastroWhatsApp,
+      notificarAtacado: notificarAtacadoJoao,
       blackFridayInfo: blackFridayInfoParaPrompt(),
       enviarImagemPromocional: enviarImagemPromocionalViaAtendimento
     }, imagens);
