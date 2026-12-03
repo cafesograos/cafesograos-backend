@@ -29,7 +29,16 @@ function carregarConhecimento() {
 const CONHECIMENTO = carregarConhecimento();
 
 const anthropic = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
-const MODEL = 'claude-haiku-4-5';
+// 03/12/2026: trocado de claude-haiku-4-5 pra claude-haiku-5-5 depois de teste
+// lado a lado (mesmas conversas de venda, amargor e preparo): seguiu bem mais
+// as regras (preço certo por peso, apresentação, nada de "meses em estoque",
+// passo a passo aos poucos) e custa ~8x menos por resposta. Esse modelo pensa
+// antes de responder (thinking adaptativo, ligado por padrão) e o pensamento
+// conta no max_tokens -- por isso o limite subiu de 1024 pra 4096. Esforço
+// "low": no teste deu a mesma qualidade do "medium", mais rápido. Não aceita
+// temperature/top_p/top_k nem prefill (não usamos nenhum dos dois).
+const MODEL = 'claude-haiku-5-5';
+const ESFORCO_ATENDIMENTO = 'low';
 const HISTORICO_MAX_MENSAGENS = 30;
 
 const TOOLS = [
@@ -440,7 +449,8 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
     rodadas++;
     resposta = await anthropic.messages.create({
       model: MODEL,
-      max_tokens: 1024,
+      max_tokens: 4096,
+      output_config: { effort: ESFORCO_ATENDIMENTO },
       system,
       tools,
       messages
