@@ -620,7 +620,12 @@ function dividirEmPartes(texto) {
 // por engano pra um cliente de verdade. Por segurança, se não der pra
 // saber com certeza qual das duas o dono quer, a IA é instruída a
 // perguntar antes de agir, nunca a adivinhar.
-const MODEL_ADMIN = 'claude-haiku-4-5';
+// 03/12/2026: claude-haiku-4-5 -> claude-haiku-5-5, depois de teste com as
+// mesmas 6 situações (vendas, atendimentos, contatos, pergunta sem ferramenta,
+// repasse com 1 e com 2 escalações pendentes): mesmas decisões, repasse mais
+// completo pro cliente e ~8x mais barato. Mesmos cuidados do atendimento:
+// pensamento conta no max_tokens (por isso 4096) e esforço "low".
+const MODEL_ADMIN = 'claude-haiku-5-5';
 
 const TOOLS_ADMIN_BASE = [
   {
@@ -696,7 +701,8 @@ async function responderDono(texto, deps) {
     rodadas++;
     resposta = await anthropic.messages.create({
       model: MODEL_ADMIN,
-      max_tokens: 1024,
+      max_tokens: 4096,
+      output_config: { effort: 'low' },
       system: montarSystemPromptAdmin(escalacoesPendentes),
       tools,
       messages
@@ -711,7 +717,7 @@ async function responderDono(texto, deps) {
         else if (block.name === 'resumo_atendimentos_hoje') resultado = await resumoAtendimentosHoje();
         else if (block.name === 'contatos_proativos_hoje') resultado = await contatosProativosHoje();
         else if (block.name === 'responder_cliente_pendente') {
-          await responderClientePendente(block.input?.escalacao_id, block.input?.texto || '');
+          await responderClientePendente(block.input?.escalacao_id, limparFormatacaoWhatsApp(block.input?.texto || ''));
           repassouNessaRodada = true;
           resultado = { ok: true };
         } else resultado = { erro: 'Ferramenta desconhecida.' };
@@ -722,7 +728,7 @@ async function responderDono(texto, deps) {
     }
     messages.push({ role: 'user', content: toolResults });
   }
-  const textoResposta = resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+  const textoResposta = limparFormatacaoWhatsApp(resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim());
   // Mesma rede de segurança do atendimento normal: se repassou pro cliente
   // mas não escreveu nada de volta pro dono, confirma mesmo assim — senão
   // ele não saberia se a mensagem saiu de verdade.
