@@ -5409,6 +5409,7 @@ async function contatosProativosHoje() {
 // Liga a IA só pra quem manda mensagem primeiro (reativo) — nunca inicia
 // conversa sozinha. Sem ANTHROPIC_API_KEY, só ignora e fica em silêncio (as
 // mensagens automáticas de boas-vindas/confirmação continuam funcionando).
+const ultimoAvisoFalhaIA = new Map();
 definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   // Opt-out de marketing ("Responda SAIR", texto obrigatório em todo
   // template de categoria Marketing) -- intercepta ANTES da IA de
@@ -5571,7 +5572,30 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       console.log(`[whatsapp-ia] ${sucessos}/${partes.length} parte(s) da resposta enviada(s) pra ${jidOriginal || telefone}.`);
     }
   } catch (err) {
+    // 03/12/2026: antes só logava -- o cliente ficava sem resposta e ninguém
+    // sabia. Agora: avisa o cliente (ele acabou de escrever, então está dentro
+    // da janela de 24h e texto livre é permitido), registra no Sentry e abre
+    // uma escalação pro dono (mesmo caminho do "falar com humano", que já
+    // cuida de como avisar o dono).
     console.error(`[whatsapp-ia] falha ao responder ${telefone}:`, err.message);
+    Sentry.captureException(err, { extra: { origem: 'whatsapp-ia-responder', telefone } });
+    // Se a API ficar fora do ar, cada mensagem nova cairia aqui de novo: avisa
+    // o cliente e o dono no máximo 1 vez a cada 30 min por telefone.
+    const agoraFalha = Date.now();
+    if (agoraFalha - (ultimoAvisoFalhaIA.get(telefone) || 0) < 30 * 60 * 1000) return;
+    ultimoAvisoFalhaIA.set(telefone, agoraFalha);
+    const avisoFalha = 'Opa, tive um probleminha aqui pra te responder agora. Já avisei a equipe e alguém te responde em breve!';
+    try {
+      await enviarMensagemWhatsApp(jidOriginal || telefone, avisoFalha);
+      if (pool) await salvarRespostaAssistente(pool, telefone, avisoFalha);
+    } catch (errAviso) {
+      console.error(`[whatsapp-ia] falha ao avisar ${telefone} sobre o erro:`, errAviso.message);
+    }
+    try {
+      await escalarAtendimento(telefone, `A IA falhou ao responder (${String(err.message || err).slice(0, 120)}). Última mensagem do cliente: "${String(texto || '').slice(0, 200)}"`);
+    } catch (errEscalar) {
+      console.error(`[whatsapp-ia] falha ao escalar erro de ${telefone}:`, errEscalar.message);
+    }
   }
 });
 

@@ -270,13 +270,18 @@ async function processarAudioRecebido(telefone, mediaId) {
     const { buffer, mimeType } = await baixarMidiaWhatsApp(mediaId);
     const texto = await transcreverAudio(buffer, mimeType);
     if (!texto) {
-      console.log(`[whatsapp-oficial] áudio de ${telefone} transcrito vazio — ignorado.`);
+      // 03/12/2026: antes ignorava em silêncio e o cliente ficava sem resposta.
+      console.log(`[whatsapp-oficial] áudio de ${telefone} transcrito vazio — avisando a IA.`);
+      enfileirarMensagemRecebida(telefone, '[o cliente mandou um áudio, mas não deu pra entender nenhuma fala nele]', telefone);
       return;
     }
     console.log(`[whatsapp-oficial] áudio de ${telefone} transcrito: "${texto}"`);
     enfileirarMensagemRecebida(telefone, texto, telefone);
   } catch (err) {
+    // 03/12/2026: mesmo padrão da foto que falha (enfileirarAposFalhaDeImagem)
+    // -- a IA recebe uma nota e pede pro cliente escrever, em vez de silêncio.
     console.error(`[whatsapp-oficial] falha ao processar áudio de ${telefone}:`, err.message);
+    enfileirarMensagemRecebida(telefone, '[o cliente mandou um áudio, mas não foi possível ouvir/transcrever]', telefone);
   }
 }
 
@@ -423,6 +428,28 @@ function processarWebhookRecebido(body) {
           processarImagemRecebida(telefone, msg.image.id, msg.image.caption).catch((err) => {
             console.error('[whatsapp-oficial] erro ao processar imagem recebida:', err.message);
           });
+        } else if (msg.type === 'button' && msg.button?.text) {
+          // Clique em botão de resposta rápida de template -- vale como texto.
+          enfileirarMensagemRecebida(telefone, msg.button.text, telefone);
+        } else if (msg.type === 'interactive') {
+          const titulo = msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title;
+          if (titulo) enfileirarMensagemRecebida(telefone, titulo, telefone);
+        } else if (msg.type !== 'reaction') {
+          // 03/12/2026: localização, figurinha, documento, vídeo, contato etc.
+          // eram descartados em silêncio e o cliente ficava sem resposta. A IA
+          // recebe uma nota entre colchetes (mesmo padrão da foto que falha)
+          // e responde (ex: localização -> pede o CEP). Reação (emoji em cima
+          // de uma mensagem) continua ignorada, não pede resposta.
+          const notas = {
+            location: '[o cliente mandou uma localização no mapa, sem CEP]',
+            sticker: '[o cliente mandou uma figurinha]',
+            document: `[o cliente mandou um arquivo${msg.document?.filename ? ` (${msg.document.filename})` : ''} que você não consegue abrir por aqui]`,
+            video: '[o cliente mandou um vídeo que você não consegue assistir por aqui]',
+            contacts: '[o cliente mandou um contato de telefone]'
+          };
+          const nota = notas[msg.type] || '[o cliente mandou um tipo de mensagem que você não consegue ver por aqui]';
+          const legenda = msg.document?.caption || msg.video?.caption;
+          enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
         }
       }
     }
