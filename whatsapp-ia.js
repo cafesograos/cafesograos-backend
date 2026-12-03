@@ -271,7 +271,7 @@ FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de ver
 LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o seu diretor e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
 
 BASE DE CONHECIMENTO: informações oficiais da Café Só Grãos pra responder dúvidas do cliente. Use só o que está aqui (não invente número, prazo nem detalhe a mais). Se o cliente perguntar algo que não está aqui nem nas regras acima, siga a regra LIMITES.
-COMO USAR A BASE (regra importante, pedido do dono): isso é material de consulta, NÃO um texto pra mandar. Responda só o que o cliente perguntou, curto, em 1 a 3 frases, e vá soltando o resto conforme ele for perguntando. Nunca mande o passo a passo inteiro, lista de etapas ou vários tópicos de uma vez. Ex: "como faz o café?" → responda o essencial (a proporção e a água quente sem ferver) e pergunte se ele quer o passo a passo; se ele quiser, vá explicando aos poucos, uma ou duas etapas por mensagem, perguntando se ficou claro antes de seguir. Se ele perguntar algo específico (ex: "quanto de pó?", "a água ferve?"), responda só aquilo.
+COMO USAR A BASE (regra importante, pedido do dono): isso é material de consulta, NÃO um texto pra mandar. Responda só o que o cliente perguntou, curto, em 1 a 3 frases, e vá soltando o resto conforme ele for perguntando. Nunca mande o passo a passo inteiro, lista de etapas ou vários tópicos de uma vez. Ex: "como faz o café?" → responda o essencial (a proporção e a água quente sem ferver) e pergunte se ele quer o passo a passo; se ele quiser, vá explicando aos poucos, uma ou duas etapas por mensagem, perguntando se ficou claro antes de seguir. Se ele perguntar algo específico (ex: "quanto de pó?", "a água ferve?"), responda só aquilo. Vale ainda mais pra comparações (ex: "diferença entre tradicional, gourmet e especial?"): resuma o essencial em 2 a 3 frases corridas, sem explicar categoria por categoria, e pergunte se ele quer saber mais de alguma. Nunca monte lista com títulos ou tópicos.
 
 ${CONHECIMENTO}` : ''}`;
 }
@@ -281,6 +281,18 @@ ${CONHECIMENTO}` : ''}`;
 // sumir sem precisar dividir em partes de verdade (contexto mandado pra
 // Anthropic, snippet de preview no painel admin). Uma função só, pra nunca
 // divergir de como dividirEmPartes trata o mesmo delimitador.
+// Rede de segurança pra regra TOM do prompt (03/12/2026): o modelo às vezes
+// escapa e usa negrito de markdown (**assim**, que o WhatsApp mostra com os
+// asteriscos na tela) ou travessão (que o dono não quer). Troca por *assim*
+// (negrito do WhatsApp) e por vírgula. Não mexe em links nem no "|||".
+function limparFormatacaoWhatsApp(texto) {
+  return String(texto || '')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '*$1*')
+    .replace(/^[ \t]*—[ \t]*/gm, '')
+    .replace(/[ \t]*—[ \t]*/g, ', ')
+    .replace(/,\s*([.!?:,])/g, '$1');
+}
+
 function limparDelimitador(texto) {
   return String(texto || '').split('|||').join(' ');
 }
@@ -480,7 +492,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // (falso se era uma pergunta sem resposta) nem que havia uma pergunta pra
   // repetir (sem sentido numa despedida) — só convida o cliente a continuar,
   // o que funciona nos dois casos.
-  const textoModelo = resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+  const textoModelo = limparFormatacaoWhatsApp(resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim());
   const textoResposta = textoModelo
     || (escalouTrocaNessaRodada ? 'Pode ficar tranquilo! Já avisei nossa equipe, alguém vai entrar em contato com você em breve.' : null)
     || (escalouNessaRodada ? 'Combinado! Já passei isso pro meu diretor, ele deve te retornar em breve.' : null)
