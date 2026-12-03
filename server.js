@@ -2777,6 +2777,48 @@ function ultimosDigitosTelefone(telefone) {
 // Manager), porque são transacionais/sobre um atendimento real em
 // andamento, não divulgação -- aplicar o opt-out neles bloquearia
 // mensagem legítima sobre o próprio pedido/atendimento da pessoa.
+// Opt-in de verdade pra mensagem de Marketing (auditoria de conformidade com
+// a Meta, 03/12/2026): a política diz textualmente que o cliente mandar
+// mensagem pra empresa NÃO é opt-in por si só. Só conta quem aceitou o aviso
+// de WhatsApp no site -- cadastro pelo popup a partir de
+// DATA_CONSENTIMENTO_WHATSAPP_POPUP ou compra a partir de
+// DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT (antes dessas datas o aviso não
+// existia). Compara pelos últimos 11 dígitos pra não depender de formato
+// (+55, parênteses, traço). Erro de leitura = sem consentimento.
+async function temConsentimentoMarketingWhatsApp(telefone) {
+  if (!pool) return false;
+  const digits = String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (digits.length < 10) return false;
+  try {
+    const { rows } = await pool.query(
+      `SELECT 1 WHERE EXISTS (
+         SELECT 1 FROM leads
+         WHERE cadastro_popup = true AND created_at >= $2
+           AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = $1
+       ) OR EXISTS (
+         SELECT 1 FROM orders
+         WHERE created_at >= $3
+           AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1
+       )`,
+      [digits, DATA_CONSENTIMENTO_WHATSAPP_POPUP, DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
+    );
+    return rows.length > 0;
+  } catch (err) {
+    console.error('Erro ao checar consentimento de WhatsApp — tratando como sem consentimento:', err.message);
+    return false;
+  }
+}
+
+// Grava o descadastro (opt-out). Usado pelo "SAIR" interceptado no handler
+// e pela IA (ferramenta registrar_descadastro) quando o cliente pede pra
+// parar com outras palavras ("não quero mais receber", "me tira da lista").
+async function registrarDescadastroWhatsApp(telefone) {
+  if (!pool) return;
+  const digits = ultimosDigitosTelefone(telefone);
+  if (!digits) return;
+  await pool.query(`INSERT INTO whatsapp_opt_out (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
+}
+
 async function estaDescadastradoWhatsApp(telefone) {
   if (!pool) return false;
   const digits = ultimosDigitosTelefone(telefone);
@@ -4365,6 +4407,8 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         marcarInteresseSemFechamento: async (_telefone, produtoInteresse) => {
           produtoInteresseMarcado = produtoInteresse || 'não especificado';
         },
+        // Simulação nunca grava descadastro de verdade.
+        registrarDescadastro: async () => {},
         // Usa a função real (só leitura, sem risco nenhum na simulação): sem
         // isso, o teste sempre tratava o número de teste como desconhecido,
         // então nunca reproduzia como a IA trata um contato cadastrado (ex:
@@ -4728,21 +4772,35 @@ async function processarFilaFeedbackWhatsApp() {
   if (automacoesWhatsAppPausadas()) return;
   if (!dentroDoHorarioComercial()) return;
   try {
+    // Descarta (sem enviar) pedido muito antigo (40 dias) e pedido feito
+    // antes de DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT (03/12/2026, auditoria
+    // de conformidade com a Meta): antes dessa data o checkout não avisava
+    // que a pessoa ia receber mensagens no WhatsApp, então ela nunca deu
+    // opt-in -- e a Meta exige opt-in pra QUALQUER mensagem iniciada pela
+    // empresa fora da janela de 24h, inclusive Utilidade.
     await pool.query(
       `UPDATE orders SET whatsapp_feedback_enviado_em = now()
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
-         AND created_at < now() - interval '40 days'`
+         AND (created_at < now() - interval '40 days' OR created_at < $1)`,
+      [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
     const { rows } = await pool.query(
       `SELECT id, customer_name, customer_phone FROM orders
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
+         AND created_at >= $1
          AND created_at <= now() - interval '10 days'
-       ORDER BY created_at ASC LIMIT 1`
+       ORDER BY created_at ASC LIMIT 1`,
+      [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
-      if (telefone) {
+      // "Gostou do café?" não é parte da transação em si (diferente da
+      // confirmação ou da cobrança) -- quem pediu pra sair não recebe. A
+      // Meta exige respeitar todo pedido de parar de receber mensagens.
+      if (telefone && await estaDescadastradoWhatsApp(telefone)) {
+        console.log(`Feedback pulado pro pedido #${pedido.id} — telefone pediu pra sair antes.`);
+      } else if (telefone) {
         const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
         try {
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.feedback_pedido, { nome_cliente: primeiroNome });
@@ -5037,6 +5095,8 @@ async function processarFilaFollowUpInteresse() {
         );
         if (comprou.length > 0) {
           console.log(`Follow-up de interesse pulado pro telefone ${telefone} — já comprou desde então.`);
+        } else if (!(await temConsentimentoMarketingWhatsApp(telefone))) {
+          console.log(`Follow-up de interesse pulado pro telefone ${telefone} — sem opt-in de WhatsApp (só conversar com a gente não conta).`);
         } else if (await estaDescadastradoWhatsApp(telefone)) {
           console.log(`Follow-up de interesse pulado pro telefone ${telefone} — telefone pediu "SAIR" antes.`);
         } else {
@@ -5368,7 +5428,11 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   // frases comuns tipo "posso sair pra buscar na loja?" ou "vou sair de
   // viagem", que têm a palavra mas não são um pedido de opt-out.
   const ehMensagemDoDono = telefone.replace(/\D/g, '') === OWNER_WHATSAPP_NUMBER.replace(/\D/g, '');
-  const pediuSair = !ehMensagemDoDono && String(texto || '').split('\n').some((linha) => /^\s*sair\s*[.!?,]*\s*$/i.test(linha));
+  // 03/12/2026: além de "sair", aceita as outras palavras isoladas mais
+  // comuns pra pedir pra parar (a Meta exige respeitar qualquer pedido, não
+  // só a palavra do template). Frases mais longas ("não quero mais
+  // receber") ficam com a IA, que chama registrar_descadastro.
+  const pediuSair = !ehMensagemDoDono && String(texto || '').split('\n').some((linha) => /^\s*(sair|pare|parar|stop|descadastrar|descadastre|descadastra)\s*[.!?,]*\s*$/i.test(linha));
   if (pool && pediuSair) {
     // Salva a mensagem recebida ANTES de interceptar -- sem isso,
     // clienteDentroDaJanela24h() (que lê whatsapp_mensagens procurando a
@@ -5377,10 +5441,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
     // achando que já passou da janela de 24h mesmo ela tendo acabado de
     // escrever "sair".
     await salvarMensagem(pool, telefone, 'user', texto);
-    const digits = ultimosDigitosTelefone(telefone);
-    if (digits) {
-      await pool.query(`INSERT INTO whatsapp_opt_out (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
-    }
+    await registrarDescadastroWhatsApp(telefone);
     await enviarMensagemWhatsApp(telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
     await salvarRespostaAssistente(pool, telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
     return;
@@ -5461,6 +5522,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   try {
     const { texto: resposta, partes, esperaMs } = await responderMensagem(telefone, texto, {
       pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento,
+      registrarDescadastro: registrarDescadastroWhatsApp,
       blackFridayInfo: blackFridayInfoParaPrompt(),
       enviarImagemPromocional: enviarImagemPromocionalViaAtendimento
     }, imagens);

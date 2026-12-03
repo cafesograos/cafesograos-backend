@@ -103,6 +103,11 @@ const TOOLS = [
       },
       required: ['produto_interesse']
     }
+  },
+  {
+    name: 'registrar_descadastro',
+    description: 'Chame NA HORA, sempre, quando o cliente pedir de qualquer jeito pra parar de receber mensagens da loja (ex: "não quero mais receber", "para de me mandar mensagem", "me tira da lista", "não me chama mais", "cancela essas mensagens"). Isso grava o pedido e a loja para de mandar mensagens automáticas pra ele (divulgação, lembretes, feedback). NÃO chame se ele quiser cancelar um PEDIDO/compra (isso é outra coisa: use consultar_pedido ou escalar_atendimento) nem se for só uma despedida.',
+    input_schema: { type: 'object', properties: {} }
   }
 ];
 
@@ -215,6 +220,8 @@ FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferra
 
 PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de crédito, débito e Pix. Se perguntarem sobre taxa: crédito à vista não tem taxa nenhuma pro cliente; só parcelado tem uma taxinha da maquininha. Se for compra feita pessoalmente (não pelo link), também aceita dinheiro. Empresa (CNPJ) pode pedir boleto — mas isso não é pelo link automático: explique que é emitido direto pela CNPJ, depois de uma análise de crédito, e chame a ferramenta escalar_atendimento pra isso ser combinado com o diretor (não tente gerar boleto nem aprovar crédito sozinho).
 
+PEDIDO PRA PARAR DE RECEBER MENSAGENS: se o cliente pedir de qualquer forma pra não receber mais mensagens da loja ("não quero mais receber", "para de me mandar", "me tira da lista" etc.), chame registrar_descadastro nessa mesma resposta, sem tentar convencer a ficar, e confirme curto e educado que ele não vai mais receber mensagens automáticas da Café Só Grãos, e que se precisar de algo sobre um pedido é só chamar. Nesse caso NÃO termine com pergunta nem ofereça produto. Não confunda com cancelar um pedido/compra.
+
 TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail) — pense em no máximo 2 a 4 frases curtas na maioria das respostas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que o cliente sinta que tá falando com uma pessoa de verdade, não com uma IA nem com mensagem pronta — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji: só quando realmente encaixa naturalmente na frase (não force) — a maioria das respostas não precisa de nenhum, e nunca mais de 1 por mensagem. Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Sempre termine a mensagem com uma pergunta, pra manter a conversa fluindo — nunca encerre só informando algo sem perguntar nada de volta.
 
 VARIE A ABERTURA: nunca comece quase toda mensagem com "Opa" — isso soa repetitivo e de robô bem rápido numa conversa inteira. Varie de verdade: às vezes comece direto pelo assunto, sem nenhuma interjeição ("Fechado, R$ 92,39 no total"), às vezes com "Boa", "Show", "Entendi", "Ah, saquei", "Perfeito", "Legal" ou simplesmente o nome da pessoa, às vezes sem abertura nenhuma. "Opa" pode aparecer de vez em quando, mas nunca em mensagens seguidas.
@@ -307,7 +314,7 @@ async function salvarRespostaAssistente(pool, telefone, texto) {
 }
 
 async function responderMensagem(telefone, textoCliente, deps, imagens) {
-  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, blackFridayInfo, enviarImagemPromocional } = deps;
+  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, blackFridayInfo, enviarImagemPromocional } = deps;
   if (!anthropic) throw new Error('ANTHROPIC_API_KEY não configurado.');
 
   // Carrega o histórico ANTES de salvar a mensagem atual, e monta essa
@@ -397,6 +404,13 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
         } else if (block.name === 'marcar_interesse_sem_fechamento') {
           await marcarInteresseSemFechamento(telefone, block.input?.produto_interesse || '');
           resultado = { ok: true };
+        } else if (block.name === 'registrar_descadastro') {
+          if (registrarDescadastro) {
+            await registrarDescadastro(telefone);
+            resultado = { ok: true };
+          } else {
+            resultado = { erro: 'Descadastro não disponível.' };
+          }
         } else if (block.name === 'enviar_imagem_promocional') {
           // Dispara o envio sem esperar a chamada à Graph API terminar --
           // ela não pode atrasar a resposta de texto da IA pro cliente
