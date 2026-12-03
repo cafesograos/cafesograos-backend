@@ -492,7 +492,9 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           resultado = await criarPedidoViaAtendimento({ ...block.input, telefone });
           pedidoCriadoNessaRodada = resultado;
         } else if (block.name === 'escalar_atendimento') {
-          await escalarAtendimento(telefone, block.input?.motivo || '');
+          // 03/12/2026: o modelo às vezes chama a ferramenta 2x na mesma
+          // resposta -- o dono recebia aviso dobrado. Só avisa uma vez.
+          if (!escalouNessaRodada) await escalarAtendimento(telefone, block.input?.motivo || '');
           escalouNessaRodada = true;
           resultado = { ok: true };
         } else if (block.name === 'escalar_troca_devolucao') {
