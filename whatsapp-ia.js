@@ -7,6 +7,26 @@
 // Modelo: Haiku 4.5 — rápido e barato o suficiente pra conversa de atendimento,
 // decisão tomada com o dono depois de ver o preço real (console.anthropic.com).
 const Anthropic = require('@anthropic-ai/sdk');
+const fs = require('fs');
+const path = require('path');
+
+// Base de conhecimento (03/12/2026): informações que o dono vai mandando
+// pra IA saber responder (preparo, fazenda, prazos, etc.), num arquivo à
+// parte (conhecimento-ia.md) em vez de espalhadas no prompt -- fica fácil
+// de ler, revisar e crescer. Lido uma vez ao subir o servidor (mudou o
+// arquivo = novo deploy). Comentários <!-- --> são só pra quem edita e não
+// vão pra IA. Arquivo ausente/ilegível = segue sem a seção, nunca derruba.
+function carregarConhecimento() {
+  try {
+    return fs.readFileSync(path.join(__dirname, 'conhecimento-ia.md'), 'utf8')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .trim();
+  } catch (err) {
+    console.error('[whatsapp-ia] não consegui ler conhecimento-ia.md, seguindo sem base de conhecimento:', err.message);
+    return '';
+  }
+}
+const CONHECIMENTO = carregarConhecimento();
 
 const anthropic = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
 const MODEL = 'claude-haiku-4-5';
@@ -248,7 +268,11 @@ CONCORRENTES: se o cliente comparar com outra marca (ex: Pilão, 3 Corações, e
 
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
 
-LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o seu diretor e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.`;
+LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o seu diretor e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
+
+BASE DE CONHECIMENTO: informações oficiais da Café Só Grãos pra responder dúvidas do cliente. Use só o que está aqui (não invente número, prazo nem detalhe a mais) e responda no mesmo tom curto de WhatsApp das regras acima, só com a parte que responde a pergunta, nunca colando o texto inteiro. Se o cliente perguntar algo que não está aqui nem nas regras acima, siga a regra LIMITES.
+
+${CONHECIMENTO}` : ''}`;
 }
 
 // Remove o delimitador "|||" (ver dividirEmPartes) de um texto salvo no
