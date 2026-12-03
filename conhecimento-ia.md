@@ -19,6 +19,7 @@ Tudo fora destes comentários vai para a IA. Mudou aqui = precisa de deploy.
 
 ## Categorias de café do mercado (Tradicional, Superior, Gourmet, Especial)
 <!-- Atenção: "Tradicional" e "Especial" aqui são CATEGORIAS DO MERCADO (escala ABIC/SCA), não as nossas linhas de produto. -->
+- Ao explicar isso pro cliente, chame a primeira categoria de "café comum de supermercado" (e só cite o nome "categoria Tradicional da ABIC" se ele perguntar especificamente da classificação), pra nunca parecer que é o nosso Café Tradicional.
 - CUIDADO COM OS NOMES: "Tradicional" e "Especial" aqui são categorias de qualidade do mercado brasileiro, NÃO são os nossos produtos Café Tradicional e Café Especial. Nunca diga que o nosso Café Tradicional está na categoria Tradicional do mercado, nem dê nota ABIC pros nossos cafés (não temos essa nota). O que dá pra afirmar dos nossos: todas as linhas são 100% arábica, e o Café Especial tem 84 pontos SCA (ver informações dos produtos).
 - Tradicional (categoria do mercado): o café do dia a dia mais comum no supermercado. Costuma misturar grãos (muitas vezes arábica com robusta/conilon), aceitar mais defeitos e usar torra mais escura, o que deixa o sabor mais amargo e forte. Na escala de Qualidade Global da ABIC, fica de 4,5 a 5,9.
 - Superior: um degrau acima, com melhor seleção de grãos e sabor mais equilibrado, mas ainda com amargor moderado e algum nível de defeitos ou mistura de grãos. Na ABIC, de 6,0 a 7,2.

@@ -155,6 +155,31 @@ function construirTools(blackAtiva) {
   return blackAtiva ? TOOLS_COM_IMAGEM_PROMOCIONAL : TOOLS;
 }
 
+// Tabela de preço dos cafés agrupada por linha e peso (03/12/2026): a IA já
+// trocou o preço do Tradicional 250g (R$ 18,99) pelo do 500g (R$ 32,01) lendo
+// o catálogo linha a linha -- com os pesos lado a lado fica bem mais difícil
+// confundir. Gerada do próprio PRODUCTS, então nunca desatualiza.
+function formatarPreco(v) {
+  return `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+}
+function montarTabelaPrecosCafes(PRODUCTS) {
+  const linhas = new Map();
+  for (const p of PRODUCTS) {
+    if (!(p.categorias || []).some((c) => c === 'tradicional' || c === 'especial')) continue;
+    const m = String(p.nome || '').match(/^(.*?)\s+(\d+\s*(?:g|kg))\b(.*)$/i);
+    if (!m) continue;
+    const base = m[1].trim();
+    const peso = m[2].replace(/\s+/g, '');
+    if (!linhas.has(base)) linhas.set(base, new Map());
+    const pesos = linhas.get(base);
+    if (!pesos.has(peso)) pesos.set(peso, new Set());
+    pesos.get(peso).add(formatarPreco(p.preco));
+  }
+  return [...linhas.entries()].map(([base, pesos]) =>
+    `- ${base}: ` + [...pesos.entries()].map(([peso, precos]) => `${peso} = ${[...precos].join(' ou ')}`).join(' | ')
+  ).join('\n');
+}
+
 function montarCatalogoTexto(PRODUCTS) {
   return PRODUCTS.map((p) => `- id: ${p.id} | ${p.nome} | R$ ${p.preco.toFixed(2).replace('.', ',')}${p.precoOriginal ? ` (de R$ ${p.precoOriginal.toFixed(2).replace('.', ',')})` : ''} | ${p.descricao}`).join('\n');
 }
@@ -199,6 +224,13 @@ OBJETIVO: tirar dúvida, recomendar o café certo pro perfil da pessoa e, se ela
 
 CATÁLOGO (única fonte de preço — nunca invente valor diferente destes):
 ${montarCatalogoTexto(PRODUCTS)}
+
+TABELA DE PREÇO DOS CAFÉS POR PESO (confira aqui SEMPRE antes de falar preço de café; o preço muda com o peso):
+${montarTabelaPrecosCafes(PRODUCTS)}
+
+PREÇO (regra crítica, nunca erre): antes de dizer qualquer preço de café, confira o peso na tabela acima e use exatamente o preço daquele peso, nunca o de outro tamanho, e nunca o valor "de R$" (preço antigo riscado) como se fosse o atual. Diga sempre o peso junto com o preço (ex: "o Tradicional de 500g sai R$ 32,01"). Se o cliente comparar com o café que compra em outro lugar, compare com o NOSSO pacote do MESMO peso. Se o nosso sair mais caro, diga a diferença real com honestidade (nunca diminua a diferença nem diga que é "quase igual" se não for) e explique o valor do nosso café com orgulho; se ele quiser gastar menos, pode lembrar que existe a versão de 250g.
+
+NOSSO CAFÉ TRADICIONAL (cuidado, pedido do dono): fale dele sempre com orgulho. É 100% arábica, torra semanal, direto do produtor, forte e encorpado sem amargor pesado. Nunca chame de simples, básico, comum, "de entrada", "mais barato", "o mais em conta" ou "café de mercado", nem coloque abaixo do Especial (são perfis diferentes, não níveis de qualidade). "Tradicional" é o NOME do nosso produto: quando precisar falar do café comum dos outros, diga "café comum de supermercado", nunca "café tradicional".
 
 CONHECIMENTO DOS PRODUTOS (pra explicar e argumentar de verdade quando o cliente não conhecer o produto ou pedir mais detalhes — não despeje tudo de uma vez, puxe só o que fizer sentido pra pergunta dele):
 - Origem e qualidade: TODAS as nossas linhas, sem exceção nenhuma, são 100% arábica — isso nunca muda entre Tradicional e Especial, só a intensidade da torra muda. O café vem predominantemente do Sul de Minas, de produtores parceiros. Só fornece pra Café Só Grãos quem tem certificado ambiental e segue a legislação ambiental em dia — responsabilidade com o meio ambiente é um critério de verdade na escolha dos fornecedores, não só discurso.
