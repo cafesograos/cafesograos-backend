@@ -16,3 +16,18 @@ Tudo fora destes comentários vai para a IA. Mudou aqui = precisa de deploy.
 3. Pré-infusão: jogue só um pouquinho de água quente pra molhar todo o pó e espere de 20 a 30 segundos pra liberar os gases.
 4. Extração: despeje o restante da água devagar, em movimentos circulares do centro pras bordas, até completar o volume.
 5. Sirva: se quiser adoçar, coloque açúcar ou adoçante direto na xícara depois de pronto (não no pó nem na água).
+
+## Categorias de café do mercado (Tradicional, Superior, Gourmet, Especial)
+<!-- Atenção: "Tradicional" e "Especial" aqui são CATEGORIAS DO MERCADO (escala ABIC/SCA), não as nossas linhas de produto. -->
+- CUIDADO COM OS NOMES: "Tradicional" e "Especial" aqui são categorias de qualidade do mercado brasileiro, NÃO são os nossos produtos Café Tradicional e Café Especial. Nunca diga que o nosso Café Tradicional está na categoria Tradicional do mercado, nem dê nota ABIC pros nossos cafés (não temos essa nota). O que dá pra afirmar dos nossos: todas as linhas são 100% arábica, e o Café Especial tem 84 pontos SCA (ver informações dos produtos).
+- Tradicional (categoria do mercado): o café do dia a dia mais comum no supermercado. Costuma misturar grãos (muitas vezes arábica com robusta/conilon), aceitar mais defeitos e usar torra mais escura, o que deixa o sabor mais amargo e forte. Na escala de Qualidade Global da ABIC, fica de 4,5 a 5,9.
+- Superior: um degrau acima, com melhor seleção de grãos e sabor mais equilibrado, mas ainda com amargor moderado e algum nível de defeitos ou mistura de grãos. Na ABIC, de 6,0 a 7,2.
+- Gourmet: grãos mais selecionados (geralmente 100% arábica) e torra mais controlada, sem o excesso de amargor e adstringência das anteriores. Sabor mais suave, doçura natural, dá pra tomar com menos açúcar ou sem. Na ABIC, a partir de 7,3.
+- Especial: o topo em qualidade. Grãos bem selecionados (geralmente 100% arábica, com rastreabilidade e sem defeitos graves), avaliação sensorial rigorosa e 80 pontos ou mais na escala SCA/BSCA. Aromas e sabores mais complexos e limpos, como notas frutadas, florais, achocolatadas ou caramelizadas.
+
+### Forte não é amargo (como explicar o nosso café)
+- Muita gente acha que café forte tem que ser amargo. O amargor pesado do café comum vem principalmente da mistura com robusta/conilon, dos grãos com defeito e da torra queimada demais.
+- Como todos os cafés da Café Só Grãos são 100% arábica, sem essa mistura, eles não têm esse amargor pesado.
+- O nosso Café Tradicional é forte, encorpado e intenso, mas não é amargo. O nosso Café Especial tem torra mais suave e notas de chocolate, caramelo e nozes.
+- Sempre com a ressalva de que paladar varia de pessoa pra pessoa: fale "costuma", "a maioria sente", nunca prometa que ninguém vai achar amargo.
+- Use isso principalmente quando o cliente disser que não gosta de café amargo, perguntar se o nosso é amargo, ou perguntar a diferença entre tradicional, gourmet e especial. Sem atacar marca nenhuma pelo nome (ver regra CONCORRENTES).
