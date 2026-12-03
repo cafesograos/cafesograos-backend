@@ -1045,6 +1045,26 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
     if (order.discount_id) {
       await pool.query('UPDATE discounts SET used_at = now() WHERE id = $1', [order.discount_id]);
     }
+    // Caso resíduo extremamente raro (ver comentário em
+    // liberarCupomDePendentesAbandonados): esse pedido ficou pending mais de
+    // 7 dias, teve o cupom liberado, e MESMO ASSIM acabou aprovado agora —
+    // o uso do cupom de boas-vindas (acima) ou a comissão do influenciador
+    // (que depende de influencer_coupon_id, já NULL nesse ponto) não vão ser
+    // registrados. Nunca aconteceu até hoje (nenhum método de pagamento daqui
+    // demora dias pra confirmar), mas se acontecer precisa de conferência
+    // manual, não pode só desaparecer sem rastro.
+    if (order.cupom_liberado_por_abandono) {
+      // Try/catch isolado (mesmo motivo dos e-mails logo abaixo): isso é só
+      // um alerta extra, nunca pode impedir o resto da aprovação (e-mail,
+      // WhatsApp) de rodar se o próprio Sentry falhar por algum motivo.
+      try {
+        const msg = `[cupom] Pedido #${order.id} foi aprovado DEPOIS de ter o cupom liberado por abandono (pending > 7 dias) — confira na mão se precisa creditar cupom de boas-vindas ou comissão de influenciador perdidos.`;
+        console.error(msg);
+        Sentry.captureMessage(msg, { level: 'error', extra: { orderId: order.id, preferenceId } });
+      } catch (err) {
+        console.error(`Falha ao registrar alerta de cupom liberado por abandono (pedido #${order.id}):`, err);
+      }
+    }
 
     // O pedido já está aprovado e o cupom já foi gerado/queimado nesse ponto —
     // uma falha ao enviar e-mail (ex.: soluço de rede até o Resend) não pode
@@ -1176,14 +1196,21 @@ app.post('/webhook-whatsapp', (req, res) => {
   }
 });
 
+// Prazo que reconciliarPedidosPendentes desiste de tentar confirmar
+// pagamento de um pending (dias) -- precisa ser o MESMO número usado por
+// liberarCupomDePendentesAbandonados mais abaixo (ver comentário lá): um
+// desistir antes do outro reabre a corrida que os dois juntos evitam.
+// Compartilhado aqui (não repetido como literal 2x) pra nunca dessincronizar.
+const PRAZO_DESISTENCIA_PENDING_DIAS = 7;
+
 // Rede de segurança pro caso do webhook acima nunca chegar até nós (soluço de
 // rede, InfinitePay fora do ar no momento do aviso, etc.) — sem isso, um
 // pedido pago de verdade ficava "pending" pra sempre e ninguém via, só quem
 // checasse o painel da InfinitePay na mão. Reconsulta pedidos pending com
 // mais de 30 min, usando só o order_nsu: a documentação oficial da
 // InfinitePay confirma que o payment_check aceita e responde normalmente sem
-// transaction_nsu/slug nesse caso. Limitado aos últimos 7 dias pra não ficar
-// pra sempre re-checando carrinho abandonado antigo.
+// transaction_nsu/slug nesse caso. Limitado a PRAZO_DESISTENCIA_PENDING_DIAS
+// pra não ficar pra sempre re-checando carrinho abandonado antigo.
 async function reconciliarPedidosPendentes() {
   if (!pool) return;
   let rows;
@@ -1192,7 +1219,7 @@ async function reconciliarPedidosPendentes() {
       `SELECT preference_id, total FROM orders
        WHERE status = 'pending'
          AND created_at < now() - interval '30 minutes'
-         AND created_at > now() - interval '7 days'`
+         AND created_at > now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'`
     ));
   } catch (err) {
     console.error('[reconciliação] Erro ao buscar pedidos pending:', err.message);
@@ -1256,6 +1283,91 @@ async function reconciliarPedidosPendentes() {
     }
   }
   console.log(`[reconciliação] Rodou: ${rows.length} pedido(s) pending checado(s), ${aprovados} aprovado(s) automaticamente${falhasNaConsulta > 0 ? `, ${falhasNaConsulta} falha(s) ao consultar` : ''}.`);
+}
+
+// Pedido "pending" nunca é limpo do banco (nem reconciliarPedidosPendentes
+// acima faz isso — só aprova quem pagou de verdade, nunca cancela quem não
+// pagou, de propósito: um "não pago" agora pode muito bem virar pago daqui
+// a pouco, ex. Pix ainda confirmando). Isso é inofensivo pro pedido em si,
+// mas trava pra sempre a RESERVA do cupom usado nele: o índice único
+// idx_orders_discount_reservado/idx_orders_influencer_coupon_cpf (db.js)
+// e a consulta equivalente em /api/create-preference olham
+// "status IN ('pending','approved')" — um carrinho abandonado com cupom
+// aplicado nunca sai dessa lista. Resultado real: o cupom automático de 5%
+// de um cliente recorrente "some" sem aviso numa compra seguinte (o sistema
+// simplesmente não encontra mais cupom disponível pra aplicar, e cobra
+// cheio), e um cupom de influenciador aplicado por engano/desistência trava
+// aquele CPF nesse cupom pra sempre, com a mensagem (falsa) "já usado".
+//
+// Em vez de cancelar o PEDIDO (mudaria o status, que outras rotinas
+// dependem dele continuar 'pending' por dias — ex.
+// processarFilaCobrancaPagamentoPendente manda WhatsApp de ajuda em +24h/
+// +2d/+5d pra quem ainda está "pending"), só libera a RESERVA do cupom —
+// o pedido continua pending pra sempre do mesmo jeito de antes, só os 2
+// campos de cupom é que somem dele. UPDATE condicional (AND status =
+// 'pending') torna a corrida com uma aprovação chegando bem nessa hora
+// inofensiva: se o pedido acabou de virar 'approved' um instante antes, a
+// condição não bate nenhuma linha.
+//
+// Prazo de 7 dias -- tem que ser o MESMO prazo que reconciliarPedidosPendentes
+// usa pra desistir de checar um pending (created_at > now() - interval
+// '7 days' na SELECT dela, lá em cima). Um prazo mais curto arriscava
+// limpar o cupom de um pedido que ainda ia ser confirmado como pago DEPOIS
+// (reconciliarPedidosPendentes roda a cada 15 min e segue tentando até
+// completar 7 dias) -- aí a aprovação chegava com discount_id/
+// influencer_coupon_id já NULL, o cupom de boas-vindas nunca era marcado
+// "usado" (podendo ser resgatado de novo por engano) e a venda de um
+// influenciador sumia da comissão sem erro nenhum. Só depois que
+// reconciliarPedidosPendentes já desistiu de vez (mesmo prazo) é seguro
+// dizer que esse pedido nunca mais vai ser aprovado por esse caminho —
+// ainda assim nada IMPEDE uma aprovação ainda mais tardia (o webhook da
+// InfinitePay não tem checagem de idade nenhuma); pra esse resíduo
+// (extremamente raro: pagamento nenhum do catálogo demora dias pra
+// confirmar) marca cupom_liberado_por_abandono = true, e
+// atualizarStatusPedido avisa alto (Sentry) se isso um dia acontecer de
+// verdade, em vez de perder a comissão/uso do cupom em silêncio.
+// influencer_coupon_CODE (texto, não é o que trava o índice único) nunca é
+// limpo — só o _ID — pra continuar aparecendo no painel qual cupom tinha
+// sido usado nesse pedido, mesmo depois da reserva liberada.
+async function liberarCupomDePendentesAbandonados() {
+  if (!pool) return;
+  // allSettled (não Promise.all) -- as duas queries são independentes
+  // (colunas disjuntas), então uma falhar não pode esconder o sucesso já
+  // comitado da outra atrás de um catch genérico.
+  const [resultado5pct, resultadoInfluencer] = await Promise.allSettled([
+    pool.query(
+      `UPDATE orders SET discount_id = NULL, cupom_liberado_por_abandono = true
+       WHERE status = 'pending' AND discount_id IS NOT NULL
+         AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'
+       RETURNING id`
+    ),
+    pool.query(
+      `UPDATE orders SET influencer_coupon_id = NULL, cupom_liberado_por_abandono = true
+       WHERE status = 'pending' AND influencer_coupon_id IS NOT NULL
+         AND created_at < now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days'
+       RETURNING id`
+    )
+  ]);
+  // Normaliza os dois resultados (sucesso -> contagem; falha -> 0 + log
+  // próprio) ANTES de logar, pra sempre ter uma única mensagem no mesmo
+  // formato ("X de boas-vindas, Y de influenciador"), nunca uma forma
+  // diferente por causa de qual das duas queries deu certo.
+  let liberados5pct = 0;
+  let liberadosInfluencer = 0;
+  for (const [nome, resultado, aoSucesso] of [
+    ['boas-vindas', resultado5pct, (n) => { liberados5pct = n; }],
+    ['influenciador', resultadoInfluencer, (n) => { liberadosInfluencer = n; }]
+  ]) {
+    if (resultado.status === 'fulfilled') {
+      aoSucesso(resultado.value.rows.length);
+    } else {
+      console.error(`[cupom] Erro ao liberar cupom de ${nome} de pending abandonado:`, resultado.reason?.message);
+      Sentry.captureException(resultado.reason, { extra: { origem: 'liberar-cupom-pendente-abandonado', tipo: nome } });
+    }
+  }
+  if (liberados5pct > 0 || liberadosInfluencer > 0) {
+    console.log(`[cupom] Liberou reserva de cupom de pedido(s) pending abandonado(s) há mais de ${PRAZO_DESISTENCIA_PENDING_DIAS} dias: ${liberados5pct} de boas-vindas, ${liberadosInfluencer} de influenciador.`);
+  }
 }
 
 // Dados mínimos e públicos de um pedido (sem nome/e-mail/endereço do cliente),
@@ -5291,5 +5403,9 @@ initDb().catch((err) => {
     // que o webhook da InfinitePay perdeu, sem bater demais na API deles
     // (hoje é só 1 pedido/dia em média).
     setInterval(reconciliarPedidosPendentes, 15 * 60 * 1000);
+    // Não precisa de cadência curta -- só libera cupom de pending abandonado
+    // há mais de 7 dias, mesmo intervalo (checagem a cada 1h) das outras
+    // filas "sem urgência" (ver processarFilaCobrancaPagamentoPendente acima).
+    setInterval(liberarCupomDePendentesAbandonados, 60 * 60 * 1000);
   }
 });

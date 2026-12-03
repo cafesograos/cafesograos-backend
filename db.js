@@ -185,6 +185,12 @@ async function initDb() {
   // "foto" do momento da compra).
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_id INTEGER;`);
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS influencer_coupon_code TEXT;`);
+  // Marca quando liberarCupomDePendentesAbandonados (server.js) limpou
+  // discount_id/influencer_coupon_id desse pedido por ele estar pending há
+  // mais de 7 dias — só serve de aviso pro caso (raríssimo) de uma aprovação
+  // ainda mais tardia chegar depois disso: ver o alerta correspondente em
+  // atualizarStatusPedido.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cupom_liberado_por_abandono BOOLEAN DEFAULT false;`);
 
   // Contatos captados pelo formulário "deixe seu e-mail/WhatsApp" — gente que
   // visitou o site mas ainda não comprou. E-mail normalizado (minúsculo, sem
@@ -413,9 +419,16 @@ async function initDb() {
   // mesmo cliente com dois pedidos de telefones diferentes ainda duplicava
   // o cupom, e um telefone compartilhado por duas pessoas diferentes negava
   // o brinde legítimo da segunda. Um índice único em orders, como o de cima,
-  // não serviria aqui pelo mesmo motivo de sempre: pedido "pending" nunca é
-  // limpo do banco, então um índice olhando status IN ('pending','approved')
-  // travaria pra sempre quem já abandonou um checkout antigo com brinde.)
+  // também não serviria aqui pelo mesmo motivo da corrida explicada acima
+  // (status escrito fora do lock) -- não por causa de pending abandonado:
+  // esse pedido continua "pending" pra sempre mesmo (nunca é cancelado, de
+  // propósito, porque outras filas como processarFilaCobrancaPagamentoPendente
+  // em server.js dependem dele continuar "pending" por dias). O que
+  // liberarCupomDePendentesAbandonados (server.js) faz depois de 7 dias é só
+  // limpar discount_id/influencer_coupon_id DESSE pedido específico (nunca
+  // o status) -- aí ele deixa de aparecer pros índices de cima
+  // (idx_orders_discount_reservado e idx_orders_influencer_coupon_cpf), sem
+  // mexer em mais nada do pedido.)
 
   console.log('Banco de dados pronto (tabelas orders, reviews, discounts, leads).');
 }
