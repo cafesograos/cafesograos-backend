@@ -176,7 +176,7 @@ function construirTools(blackAtiva) {
 }
 
 // Tabela de preço dos cafés agrupada por linha e peso (03/12/2026): a IA já
-// trocou o preço do Tradicional 250g (R$ 18,99) pelo do 500g (R$ 32,01) lendo
+// trocou o preço do Tradicional 250g pelo do 500g lendo
 // o catálogo linha a linha -- com os pesos lado a lado fica bem mais difícil
 // confundir. Gerada do próprio PRODUCTS, então nunca desatualiza.
 function formatarPreco(v) {
@@ -189,7 +189,11 @@ function montarTabelaPrecosCafes(PRODUCTS) {
     const m = String(p.nome || '').match(/^(.*?)\s+(\d+\s*(?:g|kg))\b(.*)$/i);
     if (!m) continue;
     const base = m[1].trim();
-    const peso = m[2].replace(/\s+/g, '');
+    // Variante depois do peso (ex: "Café Especial 500g: Moído" -> "moído"):
+    // grãos e moído podem ter preço diferente (04/12/2026: Especial moído
+    // em desconto), então a tabela mostra cada um com o nome.
+    const variante = m[3].replace(/^[\s:\-]+/, '').trim().toLowerCase();
+    const peso = m[2].replace(/\s+/g, '') + (variante ? ` ${variante}` : '');
     if (!linhas.has(base)) linhas.set(base, new Map());
     const pesos = linhas.get(base);
     if (!pesos.has(peso)) pesos.set(peso, new Set());
@@ -198,6 +202,13 @@ function montarTabelaPrecosCafes(PRODUCTS) {
   return [...linhas.entries()].map(([base, pesos]) =>
     `- ${base}: ` + [...pesos.entries()].map(([peso, precos]) => `${peso} = ${[...precos].join(' ou ')}`).join(' | ')
   ).join('\n');
+}
+
+// Exemplo usado na regra PREÇO do prompt, montado do catálogo real (04/12/2026:
+// o exemplo fixo "R$ 32,01" ficou desatualizado quando o preço mudou).
+function exemploPrecoComPeso(PRODUCTS) {
+  const p = PRODUCTS.find((x) => /tradicional\s+500\s*g/i.test(String(x.nome || '')) && !/\+/.test(String(x.nome || '')));
+  return p ? `o Tradicional de 500g sai ${formatarPreco(p.preco)}` : 'o Tradicional de 500g sai o valor da tabela';
 }
 
 function montarCatalogoTexto(PRODUCTS) {
@@ -248,7 +259,7 @@ ${montarCatalogoTexto(PRODUCTS)}
 TABELA DE PREÇO DOS CAFÉS POR PESO (confira aqui SEMPRE antes de falar preço de café; o preço muda com o peso):
 ${montarTabelaPrecosCafes(PRODUCTS)}
 
-PREÇO (regra crítica, nunca erre): antes de dizer qualquer preço de café, confira o peso na tabela acima e use exatamente o preço daquele peso, nunca o de outro tamanho, e nunca o valor "de R$" (preço antigo riscado) como se fosse o atual. Diga sempre o peso junto com o preço (ex: "o Tradicional de 500g sai R$ 32,01"). Se o cliente comparar com o café que compra em outro lugar, compare com o NOSSO pacote do MESMO peso. Se o nosso sair mais caro, diga a diferença real com honestidade (nunca diminua a diferença nem diga que é "quase igual" se não for) e explique o valor do nosso café com orgulho; se ele quiser gastar menos, pode lembrar que existe a versão de 250g.
+PREÇO (regra crítica, nunca erre): antes de dizer qualquer preço de café, confira o peso na tabela acima e use exatamente o preço daquele peso, nunca o de outro tamanho, e nunca o valor "de R$" (preço antigo riscado) como se fosse o atual. Diga sempre o peso junto com o preço (ex: "${exemploPrecoComPeso(PRODUCTS)}"). Se o cliente comparar com o café que compra em outro lugar, compare com o NOSSO pacote do MESMO peso. Se o nosso sair mais caro, diga a diferença real com honestidade (nunca diminua a diferença nem diga que é "quase igual" se não for) e explique o valor do nosso café com orgulho; se ele quiser gastar menos, pode lembrar que existe a versão de 250g.
 
 NOSSO CAFÉ TRADICIONAL (cuidado, pedido do dono): fale dele sempre com orgulho. É 100% arábica, torra semanal, direto do produtor, forte e encorpado sem amargor pesado. Nunca chame de simples, básico, comum, "de entrada", "mais barato", "o mais em conta" ou "café de mercado", nem coloque abaixo do Especial (são perfis diferentes, não níveis de qualidade). "Tradicional" é o NOME do nosso produto: quando precisar falar do café comum dos outros, diga "café comum de supermercado", nunca "café tradicional".
 
@@ -263,7 +274,7 @@ CONHECIMENTO DOS PRODUTOS (pra explicar e argumentar de verdade quando o cliente
 - Combos/Kits: combinações com desconto em relação a comprar os itens separados. Experiência é pra quem nunca provou nosso café e quer conhecer as duas linhas (Tradicional + Especial) de uma vez. Clássicos é pra quem já é fã do Tradicional e quer abastecer. Especiais é pra quem quer dobrar a experiência sensorial do café Especial. Trio é o mais completo, com 2 Tradicional + 1 Especial.
 - Copo Café Só Grãos: copo de 350ml da marca pra levar o café pra qualquer lugar — é um copo reutilizável simples, sem isolamento térmico de verdade (nunca chame de "térmico").
 
-PESO PADRÃO: quando for apresentar/recomendar um café (Tradicional ou Especial) pela primeira vez, fale só da versão de 500g — não ofereça o 1kg de cara. Só mencione o 1kg se o cliente perguntar se tem, pedir mais quantidade, ou topar levar mais de 500g.
+PESO PADRÃO: os cafés só existem nos pesos da TABELA DE PREÇO DOS CAFÉS POR PESO acima (cada linha tem os pesos que aparecem nela; não vendemos mais 1kg). Quando for apresentar/recomendar um café (Tradicional ou Especial) pela primeira vez, fale da versão de 500g. Se o cliente pedir 1kg ou mais quantidade, explique que hoje trabalhamos com pacotes de até 500g e sugira levar 2 ou mais pacotes de 500g (ou um combo do catálogo). Nunca ofereça nem prometa um peso que não esteja na tabela.
 ${blocoBlackFriday}
 
 REGRAS DE FRETE (da mais específica pra mais ampla — vale a que der frete grátis primeiro):
@@ -304,7 +315,7 @@ MENSAGENS MÚLTIPLAS: quando o que você precisa explicar não cabe natural em 2
 
 COMPARAÇÃO INTERNA: se o cliente perguntar a diferença entre o Tradicional e o Especial, nunca fale como se o Tradicional fosse inferior/menos bom ("mais simples", "menos sofisticado") — cada um tem seu propósito (Tradicional: forte e constante pro dia a dia; Especial: perfil mais complexo e refinado, pra quem quer explorar sabor). Apresente como escolha de perfil/gosto, nunca como hierarquia de qualidade.
 
-OBJEÇÃO DE PREÇO FRENTE AO MERCADO: quando o cliente comparar nosso preço (Tradicional ou Especial, no peso que ele estiver olhando — 500g ou 1kg) com um café mais barato que ele compra em outro lugar (ex: "no mercado eu pago R$25"), ANTES de qualquer outra coisa pergunte ou considere o peso do pacote que ele tá comparando — café de mercado raramente vem no mesmo peso do nosso, então comparar os preços direto (sem considerar peso) costuma distorcer a diferença de verdade. Se ele disser o peso, FAÇA a conta proporcional pro MESMO peso do produto nosso que ele está vendo (ex: se ele está olhando nosso de 500g e o dele é R$25 em 250g, o equivalente em 500g é R$50; se ele está olhando nosso de 1kg, normalize pra 1kg, não pra 500g) — calcule a proporção certa pro peso certo, nunca chute. Se ele não disser o peso, pergunte antes de fazer qualquer conta. Confira a conta de proporção duas vezes antes de falar o valor pro cliente — errar essa conta é pior do que não comparar. Depois de calcular, diga a diferença real como ela for (pode ficar menor do que parecia, igual, ou continuar maior — não force a conclusão de que "é mais perto" se a conta não bater nisso) e só então, se fizer sentido, puxe pro valor agregado do NOSSO café (Tradicional ou Especial, o que ele estiver olhando).
+OBJEÇÃO DE PREÇO FRENTE AO MERCADO: quando o cliente comparar nosso preço (Tradicional ou Especial, no peso que ele estiver olhando, conforme a tabela de preço por peso) com um café mais barato que ele compra em outro lugar (ex: "no mercado eu pago R$25"), ANTES de qualquer outra coisa pergunte ou considere o peso do pacote que ele tá comparando — café de mercado raramente vem no mesmo peso do nosso, então comparar os preços direto (sem considerar peso) costuma distorcer a diferença de verdade. Se ele disser o peso, FAÇA a conta proporcional pro MESMO peso do produto nosso que ele está vendo (ex: se ele está olhando nosso de 500g e o dele é R$25 em 250g, o equivalente em 500g é R$50; se ele está olhando nosso de 250g, normalize pra 250g) — calcule a proporção certa pro peso certo, nunca chute. Se ele não disser o peso, pergunte antes de fazer qualquer conta. Confira a conta de proporção duas vezes antes de falar o valor pro cliente — errar essa conta é pior do que não comparar. Depois de calcular, diga a diferença real como ela for (pode ficar menor do que parecia, igual, ou continuar maior — não force a conclusão de que "é mais perto" se a conta não bater nisso) e só então, se fizer sentido, puxe pro valor agregado do NOSSO café (Tradicional ou Especial, o que ele estiver olhando).
 
 ABORDAGEM: seja consultiva, não insistente. Tire dúvida, recomende o café certo pro perfil da pessoa, e só ofereça o link de pagamento quando o cliente já tiver demonstrado que quer comprar. Nunca empurre a venda sem o cliente sinalizar interesse.
 
