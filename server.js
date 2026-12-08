@@ -1103,7 +1103,18 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
         console.log(`[WhatsApp] Automações pausadas, pulando confirmação de compra do pedido #${order.id}.`);
       } else {
         const telefoneOrder = telefoneParaE164(order.customer_phone);
-        if (telefoneOrder) {
+        // 08/12/2026: confirmação também é mensagem iniciada pela loja -- só
+        // pra pedido do site (aviso de consentimento), cliente que autorizou
+        // na conversa ou que escreveu pra gente nas últimas 24h.
+        const podeConfirmar = telefoneOrder && (
+          order.canal_venda === 'site'
+          || (await pool.query(`SELECT 1 FROM whatsapp_consentimento_pedido WHERE telefone = $1`, [String(order.customer_phone || '').replace(/\D/g, '').slice(-11)])).rows.length > 0
+          || await clienteDentroDaJanela24h(telefoneOrder)
+        );
+        if (telefoneOrder && !podeConfirmar) {
+          console.log(`[WhatsApp] Confirmação do pedido #${order.id} não enviada — canal ${order.canal_venda || '?'} sem autorização de WhatsApp.`);
+        }
+        if (podeConfirmar) {
           const primeiroNomeOrder = order.customer_name ? String(order.customer_name).trim().split(' ')[0] : 'cliente';
           await enviarTemplateWhatsApp(telefoneOrder, WHATSAPP_TEMPLATES.confirmacao_compra, { nome_cliente: primeiroNomeOrder, numero_pedido: order.id });
         }
@@ -2798,7 +2809,7 @@ async function temConsentimentoMarketingWhatsApp(telefone) {
        ) OR EXISTS (
          SELECT 1 FROM orders
          WHERE created_at >= $3
-           AND COALESCE(canal_venda, '') <> 'whatsapp_ia'
+           AND canal_venda = 'site'
            AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1
        )`,
       [digits, DATA_CONSENTIMENTO_WHATSAPP_POPUP, DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
@@ -4802,8 +4813,10 @@ async function processarFilaFeedbackWhatsApp() {
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at >= $1
-         -- 08/12/2026: pedido feito pela IA só com autorização dada na conversa
-         AND (COALESCE(canal_venda, '') <> 'whatsapp_ia' OR EXISTS (
+         -- 08/12/2026: só pedido do site (passou pelo aviso de consentimento) ou
+         -- cliente que autorizou na conversa; pedido de vendedor/IA sem
+         -- autorização não recebe
+         AND (canal_venda = 'site' OR EXISTS (
            SELECT 1 FROM whatsapp_consentimento_pedido c
            WHERE c.telefone = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
          ))
@@ -4865,7 +4878,7 @@ async function processarFilaRecompraWhatsApp() {
          AND created_at >= $1
          -- 08/12/2026: compra feita pela IA no WhatsApp não passou pelo aviso
          -- de consentimento do site -- não vale como opt-in de Marketing.
-         AND COALESCE(canal_venda, '') <> 'whatsapp_ia'
+         AND canal_venda = 'site'
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
@@ -5054,8 +5067,10 @@ async function processarFilaCobrancaPagamentoPendente() {
        WHERE o.status = 'pending'
          AND o.customer_phone IS NOT NULL AND o.customer_phone <> ''
          AND COALESCE(o.whatsapp_cobranca_contagem, 0) < $1
-         -- 08/12/2026: pedido feito pela IA só com autorização dada na conversa
-         AND (COALESCE(o.canal_venda, '') <> 'whatsapp_ia' OR EXISTS (
+         -- 08/12/2026: só pedido do site (passou pelo aviso de consentimento) ou
+         -- cliente que autorizou na conversa; pedido de vendedor/IA sem
+         -- autorização não recebe
+         AND (o.canal_venda = 'site' OR EXISTS (
            SELECT 1 FROM whatsapp_consentimento_pedido c
            WHERE c.telefone = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
          ))
