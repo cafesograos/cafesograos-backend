@@ -5426,6 +5426,25 @@ async function contatosProativosHoje() {
 // Liga a IA só pra quem manda mensagem primeiro (reativo) — nunca inicia
 // conversa sozinha. Sem ANTHROPIC_API_KEY, só ignora e fica em silêncio (as
 // mensagens automáticas de boas-vindas/confirmação continuam funcionando).
+// Frases típicas de menu automático/chatbot de outra empresa (sem acento,
+// minúsculas). Só frases que uma pessoa dificilmente escreve.
+const PADROES_MENSAGEM_ROBO = [
+  /escolha uma das opcoes/,
+  /selecione uma (das )?opc/,
+  /digite (o numero|a opcao|uma opcao|o numero da opcao)/,
+  /responda com o numero/,
+  /opcao invalida/,
+  /limite de tentativas/,
+  /(esta e uma |)mensagem automatica/,
+  /atendimento automatico/,
+  /menu principal/,
+  /nao entendi sua resposta/
+];
+function pareceMensagemDeRobo(texto) {
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return PADROES_MENSAGEM_ROBO.some((re) => re.test(t));
+}
+
 const ultimoAvisoFalhaIA = new Map();
 definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   // Opt-out de marketing ("Responda SAIR", texto obrigatório em todo
@@ -5530,6 +5549,27 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       console.error('[whatsapp-ia] falha ao tratar mensagem do dono:', err.message);
     }
     return;
+  }
+
+  // Robô de outra empresa (07/12/2026): em 04/12 o "cliente" era o atendimento
+  // automático de alguma empresa ("Por favor, escolha uma das opções") e as
+  // duas IAs ficaram conversando até o robô de lá desistir. A IA responde a
+  // primeira mensagem desse tipo (ver regra MENSAGEM AUTOMÁTICA no prompt);
+  // da segunda em diante, dentro de 30 min, só registra e não responde.
+  if (pool && pareceMensagemDeRobo(texto)) {
+    try {
+      const { rows: recentes } = await pool.query(
+        `SELECT content FROM whatsapp_mensagens WHERE phone = $1 AND role = 'user' AND created_at > now() - interval '30 minutes' ORDER BY created_at DESC LIMIT 5`,
+        [telefone]
+      );
+      if (recentes.some((r) => pareceMensagemDeRobo(r.content))) {
+        await salvarMensagem(pool, telefone, 'user', texto);
+        console.log(`[whatsapp-ia] ${telefone} parece robô de menu automático (2ª mensagem do tipo) — sem resposta.`);
+        return;
+      }
+    } catch (err) {
+      console.error('[whatsapp-ia] falha ao checar mensagem de robô — seguindo normal:', err.message);
+    }
   }
 
   if (!process.env.ANTHROPIC_API_KEY) {
