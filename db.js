@@ -359,6 +359,18 @@ async function initDb() {
     );
   `);
 
+  // Autorização pra mensagens do pedido (08/12/2026): quem compra conversando
+  // com a IA nunca viu o aviso de consentimento do checkout do site. Ao
+  // mandar o link de pagamento, a IA pergunta "posso te avisar por aqui sobre
+  // o andamento do pedido?" e, com o "sim", grava aqui (últimos 11 dígitos).
+  // Feedback e cobrança de pedido feito pela IA só saem pra quem está aqui.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_consentimento_pedido (
+      telefone TEXT PRIMARY KEY,
+      criado_em TIMESTAMPTZ DEFAULT now()
+    );
+  `);
+
   // Textos das mensagens automáticas do WhatsApp (boas-vindas, confirmação
   // de compra), editáveis pelo dono direto no painel admin — sem precisar
   // mexer em código pra ajustar uma palavra. Placeholders tipo {nome} são

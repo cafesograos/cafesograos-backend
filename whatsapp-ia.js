@@ -145,6 +145,11 @@ const TOOLS = [
     }
   },
   {
+    name: 'registrar_autorizacao_pedido',
+    description: 'Chame quando o cliente responder que SIM, pode receber por aqui avisos sobre o andamento do pedido (pergunta que você faz ao mandar o link de pagamento). Grava a autorização. Não chame se ele disser não, não responder a pergunta ou falar de outra coisa.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
     name: 'registrar_descadastro',
     description: 'Chame NA HORA, sempre, quando o cliente pedir de qualquer jeito pra parar de receber mensagens da loja (ex: "não quero mais receber", "para de me mandar mensagem", "me tira da lista", "não me chama mais", "cancela essas mensagens"). Isso grava o pedido e a loja para de mandar mensagens automáticas pra ele (divulgação, lembretes, feedback). NÃO chame se ele quiser cancelar um PEDIDO/compra (isso é outra coisa: use consultar_pedido ou escalar_atendimento) nem se for só uma despedida.',
     input_schema: { type: 'object', properties: {} }
@@ -299,6 +304,10 @@ FRETE: se o cliente perguntar quanto fica o frete, ou já der o CEP, chame a fer
 
 RECLAMAÇÃO DE FRETE: vale só pro frete de um pedido que o cliente ainda está montando com você NESSA conversa (não chamou criar_pedido ainda pra ele — pra reclamação sobre frete de um pedido onde você já chamou criar_pedido, mesmo que o pagamento ainda não tenha sido feito, não tente reexplicar nem recalcular nada, o valor do frete já está definido naquele link: só chame escalar_atendimento) e só quando o frete não for grátis. Use a explicação quando o cliente reclamar de verdade que o frete tá caro/alto (não em toda pergunta normal sobre o valor). Confira o campo "origem" do resultado mais recente de calcular_frete; se não tiver certeza (ex: a reclamação veio bem depois do cálculo), chame calcular_frete de novo pra esse CEP antes de responder, nunca confie de memória. Se vier "origem": "melhorenvio" (cotação real), explique que usamos a plataforma Melhor Envio pra calcular o frete: a gente só repassa o valor certinho, sem nenhuma margem em cima, e ela mesma já cota e escolhe a opção mais barata entre as transportadoras disponíveis pro CEP dele. Se ele souber de alguma transportadora mais barata pra essa região, peça pra ele avisar o nome, que cotamos nela também. Se vier "origem": "estimativa" (sistema de cotação fora do ar no momento), não use essa explicação — diga que não conseguiu cotar certinho agora e chame escalar_atendimento.
 
+LINK JÁ ENVIADO: textos "[nota interna do sistema: ...]" nas suas mensagens anteriores são registros do sistema (o cliente não vê; nunca repita nem cite). Todo link de pagamento que aparece nas suas mensagens anteriores desta conversa foi gerado de verdade pela ferramenta criar_pedido e está valendo. Nunca diga que um link anterior "não foi gerado", "deu erro" ou que é pra desconsiderar, e não peça de novo dados que o cliente já passou. Só gere um link novo se o cliente pedir pra mudar o pedido.
+
+AUTORIZAÇÃO DE AVISOS DO PEDIDO (regra da Meta): na mesma mensagem em que mandar o link de pagamento (depois de criar_pedido), pergunte de forma leve se pode avisar o cliente por aqui sobre o andamento do pedido, ex: "Posso te avisar por aqui sobre o andamento do pedido?". Se ele responder que sim (ou equivalente: "pode", "claro", "ok", "sim, pode"), chame registrar_autorizacao_pedido. Se disser não, só respeite e siga normal, sem insistir. Pergunte só uma vez por conversa.
+
 FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferramenta criar_pedido: nome completo, CPF (ou número do passaporte, se o cliente disser que é estrangeiro e não tem CPF), endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens/quantidades escolhidos. Peça esses dados de forma natural, não como formulário. Nunca invente nenhum desses dados. FRETE ANTES DE FECHAR: só chame criar_pedido depois que o cliente souber o valor do frete (ou que ele é grátis) pela ferramenta calcular_frete com o CEP da entrega, e tiver concordado com o total. Se a ferramenta não devolver um valor claro, não feche o pedido: diga que vai confirmar o frete e chame escalar_atendimento.
 
 PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de crédito, débito e Pix. Se perguntarem sobre taxa: crédito à vista não tem taxa nenhuma pro cliente; só parcelado tem uma taxinha da maquininha. Se for compra feita pessoalmente (não pelo link), também aceita dinheiro. Empresa (CNPJ) pode pedir boleto — mas isso não é pelo link automático: explique que é emitido direto pela CNPJ, depois de uma análise de crédito, e chame a ferramenta escalar_atendimento pra isso ser combinado com o Alberto (não tente gerar boleto nem aprovar crédito sozinho).
@@ -424,7 +433,7 @@ async function salvarRespostaAssistente(pool, telefone, texto) {
 }
 
 async function responderMensagem(telefone, textoCliente, deps, imagens) {
-  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, blackFridayInfo, enviarImagemPromocional } = deps;
+  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, registrarAutorizacaoPedido, blackFridayInfo, enviarImagemPromocional } = deps;
   if (!anthropic) throw new Error('ANTHROPIC_API_KEY não configurado.');
 
   // Carrega o histórico ANTES de salvar a mensagem atual, e monta essa
@@ -533,6 +542,13 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           } else {
             resultado = { erro: 'Encaminhamento de atacado não disponível.' };
           }
+        } else if (block.name === 'registrar_autorizacao_pedido') {
+          if (registrarAutorizacaoPedido) {
+            await registrarAutorizacaoPedido(telefone);
+            resultado = { ok: true };
+          } else {
+            resultado = { erro: 'Registro de autorização não disponível.' };
+          }
         } else if (block.name === 'registrar_descadastro') {
           if (registrarDescadastro) {
             await registrarDescadastro(telefone);
@@ -609,7 +625,15 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
     ? textoResposta
     : 'Desculpa, deu uma falha aqui do meu lado! Pode repetir sua mensagem?';
   const esperaMs = await calcularEsperaMs(pool, telefone, textoFinal);
-  return { texto: textoFinal, partes: partesDivididas.length > 0 ? partesDivididas : [textoFinal], esperaMs };
+  // 08/12/2026: o histórico guarda só o texto enviado, sem as chamadas de
+  // ferramenta -- na mensagem seguinte o modelo via o link de pagamento mas
+  // não "lembrava" de ter criado o pedido, e às vezes dizia que o link não
+  // tinha sido gerado e criava OUTRO pedido. Essa nota vai junto pro
+  // histórico (nunca é enviada ao cliente).
+  const notaHistorico = (pedidoCriadoNessaRodada && pedidoCriadoNessaRodada.link)
+    ? `\n[nota interna do sistema: pedido${pedidoCriadoNessaRodada.pedido ? ` #${pedidoCriadoNessaRodada.pedido}` : ''} criado de verdade e link de pagamento enviado ao cliente; não criar de novo]`
+    : '';
+  return { texto: textoFinal, partes: partesDivididas.length > 0 ? partesDivididas : [textoFinal], esperaMs, textoParaHistorico: textoFinal + notaHistorico };
 }
 
 // Divide uma resposta da IA em até 3 mensagens separadas pelo delimitador

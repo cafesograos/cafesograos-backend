@@ -2820,6 +2820,16 @@ async function registrarDescadastroWhatsApp(telefone) {
   await pool.query(`INSERT INTO whatsapp_opt_out (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
 }
 
+// Autorização dada na conversa com a IA pra receber avisos do pedido (ver
+// whatsapp_consentimento_pedido em db.js). Feedback e cobrança de pedido
+// feito pela IA (canal_venda 'whatsapp_ia') só saem pra quem está lá.
+async function registrarAutorizacaoPedidoWhatsApp(telefone) {
+  if (!pool) return;
+  const digits = String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (digits.length < 10) return;
+  await pool.query(`INSERT INTO whatsapp_consentimento_pedido (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
+}
+
 async function estaDescadastradoWhatsApp(telefone) {
   if (!pool) return false;
   const digits = ultimosDigitosTelefone(telefone);
@@ -4411,6 +4421,7 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         // Simulação nunca grava descadastro de verdade nem avisa o João.
         registrarDescadastro: async () => {},
         notificarAtacado: async () => {},
+        registrarAutorizacaoPedido: async () => {},
         // Usa a função real (só leitura, sem risco nenhum na simulação): sem
         // isso, o teste sempre tratava o número de teste como desconhecido,
         // então nunca reproduzia como a IA trata um contato cadastrado (ex:
@@ -4791,6 +4802,11 @@ async function processarFilaFeedbackWhatsApp() {
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at >= $1
+         -- 08/12/2026: pedido feito pela IA só com autorização dada na conversa
+         AND (COALESCE(canal_venda, '') <> 'whatsapp_ia' OR EXISTS (
+           SELECT 1 FROM whatsapp_consentimento_pedido c
+           WHERE c.telefone = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
+         ))
          AND created_at <= now() - interval '10 days'
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
@@ -5038,6 +5054,11 @@ async function processarFilaCobrancaPagamentoPendente() {
        WHERE o.status = 'pending'
          AND o.customer_phone IS NOT NULL AND o.customer_phone <> ''
          AND COALESCE(o.whatsapp_cobranca_contagem, 0) < $1
+         -- 08/12/2026: pedido feito pela IA só com autorização dada na conversa
+         AND (COALESCE(o.canal_venda, '') <> 'whatsapp_ia' OR EXISTS (
+           SELECT 1 FROM whatsapp_consentimento_pedido c
+           WHERE c.telefone = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         ))
          AND (
            (COALESCE(o.whatsapp_cobranca_contagem, 0) = 0 AND o.created_at <= now() - interval '24 hours')
            OR (COALESCE(o.whatsapp_cobranca_contagem, 0) = 1 AND o.whatsapp_cobranca_enviado_em <= now() - interval '2 days')
@@ -5662,10 +5683,11 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   }
   console.log(`[whatsapp-ia] gerando resposta pra ${telefone}...`);
   try {
-    const { texto: resposta, partes, esperaMs } = await responderMensagem(telefone, texto, {
+    const { texto: resposta, partes, esperaMs, textoParaHistorico } = await responderMensagem(telefone, texto, {
       pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento,
       registrarDescadastro: registrarDescadastroWhatsApp,
       notificarAtacado: notificarAtacadoJoao,
+      registrarAutorizacaoPedido: registrarAutorizacaoPedidoWhatsApp,
       blackFridayInfo: blackFridayInfoParaPrompt(),
       enviarImagemPromocional: enviarImagemPromocionalViaAtendimento
     }, imagens);
@@ -5710,7 +5732,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       // isolado): calcularEsperaMs usa o created_at desta linha como "quando
       // a resposta anterior foi enviada" pra calcular o ritmo da próxima, e
       // salvar antes da espera/envio inflaria esse tempo artificialmente.
-      await salvarRespostaAssistente(pool, telefone, resposta);
+      await salvarRespostaAssistente(pool, telefone, textoParaHistorico || resposta);
       console.log(`[whatsapp-ia] ${sucessos}/${partes.length} parte(s) da resposta enviada(s) pra ${jidOriginal || telefone}.`);
     }
   } catch (err) {
