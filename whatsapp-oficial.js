@@ -405,6 +405,13 @@ function processarWebhookRecebido(body) {
         if (status.status === 'failed') {
           const erro = status.errors?.[0];
           console.error(`[whatsapp-oficial] ENTREGA FALHOU pra ${status.recipient_id}: (#${erro?.code}) ${erro?.title || erro?.message || 'sem detalhe'}`);
+          // 08/12/2026: antes ficava só no log -- um template rejeitado pela
+          // Meta (ex.: limite de Marketing por pessoa) passava despercebido.
+          try {
+            require('@sentry/node').captureMessage(`WhatsApp: entrega falhou (#${erro?.code}) ${erro?.title || erro?.message || ''}`.trim(), {
+              level: 'warning', extra: { recipient: status.recipient_id, msgId: status.id, erro }
+            });
+          } catch (_) { /* Sentry indisponível não pode quebrar o webhook */ }
         } else {
           console.log(`[whatsapp-oficial] status "${status.status}" pra ${status.recipient_id} (msg ${status.id}).`);
         }

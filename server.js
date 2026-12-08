@@ -2798,6 +2798,7 @@ async function temConsentimentoMarketingWhatsApp(telefone) {
        ) OR EXISTS (
          SELECT 1 FROM orders
          WHERE created_at >= $3
+           AND COALESCE(canal_venda, '') <> 'whatsapp_ia'
            AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1
        )`,
       [digits, DATA_CONSENTIMENTO_WHATSAPP_POPUP, DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
@@ -4846,12 +4847,32 @@ async function processarFilaRecompraWhatsApp() {
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at <= now() - interval '30 days'
          AND created_at >= $1
+         -- 08/12/2026: compra feita pela IA no WhatsApp não passou pelo aviso
+         -- de consentimento do site -- não vale como opt-in de Marketing.
+         AND COALESCE(canal_venda, '') <> 'whatsapp_ia'
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
-      if (telefone && await estaDescadastradoWhatsApp(telefone)) {
+      // 08/12/2026: não manda "seu café deve estar acabando" pra quem já
+      // comprou de novo depois desse pedido, nem um 2º lembrete pra quem já
+      // recebeu um nos últimos 25 dias (cliente com 2 pedidos recebia 2).
+      const digitosRecompra = String(pedido.customer_phone || '').replace(/\D/g, '').slice(-11);
+      const { rows: jaRecomprouOuAvisado } = await pool.query(
+        `SELECT 1 FROM orders o2
+         WHERE o2.id <> $1
+           AND RIGHT(regexp_replace(o2.customer_phone, '\\D', '', 'g'), 11) = $2
+           AND (
+             (o2.status = 'approved' AND o2.created_at > (SELECT created_at FROM orders WHERE id = $1))
+             OR o2.whatsapp_recompra_enviado_em > now() - interval '25 days'
+           )
+         LIMIT 1`,
+        [pedido.id, digitosRecompra]
+      );
+      if (jaRecomprouOuAvisado.length > 0) {
+        console.log(`Lembrete de recompra pulado pro pedido #${pedido.id} — cliente já recomprou ou já foi lembrado.`);
+      } else if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Lembrete de recompra pulado pro pedido #${pedido.id} — telefone pediu "SAIR" antes.`);
       } else if (telefone) {
         const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
@@ -5036,11 +5057,33 @@ async function processarFilaCobrancaPagamentoPendente() {
              AND o2.created_at >= o.created_at
              AND RIGHT(regexp_replace(o2.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
          )
+         -- 08/12/2026: cobrança é por CLIENTE, não por pedido. Quem gera o
+         -- Pix várias vezes (ex.: 6 tentativas da mesma compra) recebia uma
+         -- série de lembretes pra cada pedido (já aconteceu: 2 lembretes com
+         -- 1h de diferença pro mesmo telefone). Agora só o pedido pendente
+         -- mais recente do telefone entra na fila...
+         AND NOT EXISTS (
+           SELECT 1 FROM orders o3
+           WHERE o3.status = 'pending' AND o3.created_at > o.created_at
+             AND RIGHT(regexp_replace(o3.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         )
+         -- ...e no máximo 1 lembrete por telefone a cada 20h.
+         AND NOT EXISTS (
+           SELECT 1 FROM orders o4
+           WHERE o4.id <> o.id AND o4.whatsapp_cobranca_enviado_em > now() - interval '20 hours'
+             AND RIGHT(regexp_replace(o4.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         )
        ORDER BY o.created_at ASC LIMIT 1`,
       [LIMITE_MENSAGENS]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
+      if (telefone && await estaDescadastradoWhatsApp(telefone)) {
+        // Pediu pra sair: não cobra mais esse pedido (encerra a série).
+        console.log(`Cobrança pulada pro pedido #${pedido.id} — telefone pediu pra sair.`);
+        await pool.query(`UPDATE orders SET whatsapp_cobranca_contagem = $1 WHERE id = $2`, [LIMITE_MENSAGENS, pedido.id]);
+        continue;
+      }
       if (telefone) {
         const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
         try {
@@ -5140,6 +5183,36 @@ async function processarFilaFollowUpInteresse() {
 // de 10 min nessa 1h, dá pra zerar até 30 conversas esfriadas numa única
 // manhã (contra 6 antes), sem tirar o espaçamento entre envios que evita
 // parecer rajada de mensagem pro WhatsApp.
+// Despedida ou fechamento curto ("obrigado", "valeu, tchau", "ok, combinado"):
+// a conversa terminou bem, não "ficou parada".
+const PADRAO_DESPEDIDA = /^(ok+|okay|blz|beleza|show|top|perfeito|combinado|certo|ta bom|tá bom|fechado|obrigad[oa]s?|obg|valeu|vlw|tchau|ate mais|até mais|ate logo|até logo|falou|flw|abraco|abraço|abs|bom dia|boa tarde|boa noite|amem|amém|deus te abencoe|deus te abençoe|tmj)([\s!.,;:]+(ok+|obrigad[oa]s?|valeu|tchau|ate mais|até mais|abraco|abraço|abs|boa noite|bom dia|boa tarde|deus abencoe|deus abençoe|pela ajuda|tmj|😊|🙏|👍))*[\s!.,;:😊🙏👍]*$/iu;
+
+async function motivoParaNaoRetomarConversa(phone) {
+  if (await estaDescadastradoWhatsApp(phone)) return 'pediu pra sair';
+  const digitos = String(phone || '').replace(/\D/g, '').slice(-11);
+  const { rows: escal } = await pool.query(
+    `SELECT 1 FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days'
+       AND RIGHT(regexp_replace(telefone_cliente, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+    [digitos]
+  );
+  if (escal.length) return 'está esperando resposta da equipe';
+  const { rows: pedidos } = await pool.query(
+    `SELECT 1 FROM orders WHERE created_at > now() - interval '36 hours'
+       AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+    [digitos]
+  );
+  if (pedidos.length) return 'fez pedido nas últimas 36h (cobrança/confirmação já cuidam)';
+  const { rows: ultimaCliente } = await pool.query(
+    `SELECT content FROM whatsapp_mensagens WHERE phone = $1 AND role = 'user' ORDER BY created_at DESC LIMIT 1`,
+    [phone]
+  );
+  const texto = String(ultimaCliente[0]?.content || '').trim();
+  if (!texto) return 'nunca escreveu';
+  if (pareceMensagemDeRobo(texto)) return 'parece robô de outra empresa';
+  if (texto.length <= 60 && PADRAO_DESPEDIDA.test(texto.normalize('NFC'))) return 'já tinha se despedido';
+  return null;
+}
+
 async function processarFilaRetomarConversaWhatsApp() {
   // DESATIVADA em 23/11/2026 (toggle em /admin/whatsapp, chave
   // "retomar_conversa_pausado" no banco — ver fluxoPausado): a conta do
@@ -5177,6 +5250,14 @@ async function processarFilaRetomarConversaWhatsApp() {
     );
     for (const { phone } of rows) {
       try {
+        // 08/12/2026: antes mandava pra qualquer conversa parada, inclusive
+        // pra quem tinha acabado de pedir pra sair, quem já tinha se
+        // despedido, quem estava esperando a equipe e robô de outra empresa.
+        const motivoPular = await motivoParaNaoRetomarConversa(phone);
+        if (motivoPular) {
+          console.log(`Retomada de conversa pulada pra ${phone} — ${motivoPular}.`);
+          continue;
+        }
         const { rows: leadRows } = await pool.query(
           `SELECT name FROM leads WHERE regexp_replace(phone, '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') LIMIT 1`,
           [phone]
@@ -5515,7 +5596,10 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       // escalacao_id certo (ou pergunta, se não for óbvio) — ver
       // montarSystemPromptAdmin em whatsapp-ia.js.
       const { rows: escalacoesPendentes } = await pool.query(
-        `SELECT id, telefone_cliente, motivo FROM whatsapp_escalacoes WHERE respondido_em IS NULL ORDER BY created_at ASC`
+        // 08/12/2026: só as dos últimos 3 dias -- mais antiga que isso já
+        // passou da janela de 24h do cliente (não dá pra repassar texto livre)
+        // e ficava pendurada confundindo a escolha de "qual cliente".
+        `SELECT id, telefone_cliente, motivo FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days' ORDER BY created_at ASC`
       );
       console.log(`[whatsapp-ia] mensagem do dono${escalacoesPendentes.length ? ` (${escalacoesPendentes.length} escalação(ões) pendente(s))` : ''}: "${texto.slice(0, 80)}"`);
       const resposta = await responderDono(texto, {
