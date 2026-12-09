@@ -12,7 +12,7 @@ const { CATEGORIES, PRODUCTS } = require('./products');
 const { agendarBackupDiario } = require('./backup');
 const {
   iniciarWhatsApp, enviarMensagemWhatsApp, enviarImagemWhatsApp,
-  enviarTemplateWhatsApp: enviarTemplateWhatsAppMeta, textoDoTemplateWhatsApp,
+  enviarTemplateWhatsApp: enviarTemplateWhatsAppMeta, textoDoTemplateWhatsApp, templateAprovadoWhatsApp,
   definirHandlerMensagem, processarWebhookRecebido,
   getStatusConexao: getStatusWhatsApp,
   executarEmFilaPorTelefone
@@ -2900,6 +2900,12 @@ async function estaDescadastradoWhatsApp(telefone) {
 // confirme "APPROVED" na Graph API antes de religar.
 const WHATSAPP_TEMPLATES = {
   boas_vindas: 'boas_vindas_cadastro_v2',
+  // 09/12/2026, pedido do dono: boas-vindas mais humana, assinada por ele e
+  // lembrando os 2 Drip Coffee; usada assim que a Meta aprovar (ver fila).
+  boas_vindas_nova: 'boas_vindas_alberto_v3',
+  // Lembrete único dos 2 Drip Coffee pra quem recebeu as boas-vindas e não
+  // respondeu (ver processarCampanhaLembreteBrinde).
+  lembrete_brinde: 'lembrete_brinde_alberto_v1',
   confirmacao_compra: 'confirmacao_pedido_v2',
   feedback_pedido: 'feedback_pedido_cafe_v2',
   lembrete_recompra: 'lembrete_recompra_cafe_v2',
@@ -4799,7 +4805,10 @@ async function processarFilaBoasVindasWhatsApp() {
         const primeiroNomeLead = String(lead.name || '').trim().split(' ')[0];
         const nomeFormatado = primeiroNomeLead || 'cliente';
         try {
-          await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.boas_vindas, { nome_cliente: nomeFormatado });
+          // 09/12/2026: boas-vindas nova, no tom do dono, assim que a Meta aprovar.
+          const templateBoasVindas = await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_nova)
+            ? WHATSAPP_TEMPLATES.boas_vindas_nova : WHATSAPP_TEMPLATES.boas_vindas;
+          await enviarTemplateWhatsApp(telefone, templateBoasVindas, { nome_cliente: nomeFormatado });
           console.log(`WhatsApp de boas-vindas enviado pro lead #${lead.id}.`);
           enviouComSucesso = true;
         } catch (err) {
@@ -4972,6 +4981,70 @@ const DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT = '2026-11-28 18:00:59-03';
 // ao bater o limite. Pedido do dono (2026-11-08): nem "só 1 vez" nem
 // "semanal sem limite" — um meio-termo pra não cansar quem nunca responde,
 // mas sem desistir cedo demais de quem só precisava de mais um empurrão.
+// 09/12/2026, pedido do dono: disparo ÚNICO, no dia 09/12 a partir das 10h
+// (Brasília), pra quem recebeu as boas-vindas até 08/12 e nunca respondeu —
+// lembra os 2 Drip Coffee, assinado pelo Alberto. 1 envio a cada 5 min.
+// Cada pessoa recebe no máximo 1 vez (a mensagem fica gravada na conversa e
+// é o que impede repetir). Pula quem pediu pra sair, quem já respondeu e
+// quem já comprou. Só sai com o template aprovado; se a Meta aprovar depois
+// das 10h, começa quando aprovar (até as 18h do dia 11/12, e então para).
+async function processarCampanhaLembreteBrinde() {
+  if (!pool || getStatusWhatsApp() !== 'conectado') return;
+  if (automacoesWhatsAppPausadas()) return;
+  const agora = new Date();
+  if (agora < new Date('2026-12-09T10:00:00-03:00') || agora > new Date('2026-12-11T18:00:00-03:00')) return;
+  if (!dentroDoHorarioComercial()) return;
+  try {
+    if (!(await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_brinde))) return;
+    const { rows } = await pool.query(
+      `SELECT l.id, l.name, t.phone
+       FROM (
+         SELECT DISTINCT phone FROM whatsapp_mensagens
+         WHERE role = 'template' AND content LIKE '%Que bom ter você por aqui%'
+           AND created_at < '2026-12-09T00:00:00-03:00'
+       ) t
+       JOIN LATERAL (
+         SELECT id, name FROM leads l2
+         WHERE l2.cadastro_popup = true AND l2.created_at >= $1 AND l2.phone <> ''
+           AND RIGHT(regexp_replace(l2.phone, '\\D', '', 'g'), 11) = RIGHT(t.phone, 11)
+         ORDER BY l2.created_at DESC LIMIT 1
+       ) l ON true
+       WHERE NOT EXISTS (SELECT 1 FROM whatsapp_mensagens m WHERE m.phone = t.phone AND m.role = 'user')
+         AND NOT EXISTS (SELECT 1 FROM whatsapp_mensagens m WHERE m.phone = t.phone AND m.role = 'template'
+                         AND (m.content LIKE '%continuam garantidos%' OR m.content LIKE '%lembrete_brinde%'))
+         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone <> ''
+                         AND RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11) = RIGHT(t.phone, 11))
+       ORDER BY t.phone
+       LIMIT 1`,
+      [DATA_CONSENTIMENTO_WHATSAPP_POPUP]
+    );
+    for (const lead of rows) {
+      if (await estaDescadastradoWhatsApp(lead.phone)) {
+        // grava um marcador pra não tentar de novo a cada 5 min
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: pediu pra sair)')`, [lead.phone]);
+        continue;
+      }
+      // Nome em maiúsculas ("ANTONIO") vira "Antonio"; nome de 1-2 letras
+      // ("K", "Na") deixaria a mensagem com cara de robô — esse fica de fora.
+      const bruto = String(lead.name || '').trim().split(/\s+/)[0] || '';
+      const primeiroNome = bruto.charAt(0).toLocaleUpperCase('pt-BR') + bruto.slice(1).toLocaleLowerCase('pt-BR');
+      if (primeiroNome.length < 3) {
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: nome curto demais)')`, [lead.phone]);
+        continue;
+      }
+      try {
+        await enviarTemplateWhatsApp(lead.phone, WHATSAPP_TEMPLATES.lembrete_brinde, { nome_cliente: primeiroNome });
+        console.log(`Lembrete dos 2 Drip Coffee enviado pro lead #${lead.id}.`);
+      } catch (err) {
+        console.error(`Falha no lembrete dos 2 Drip Coffee pro lead #${lead.id}:`, err.message);
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', $2)`, [lead.phone, `(lembrete_brinde falhou: ${String(err.message).slice(0, 120)})`]);
+      }
+    }
+  } catch (err) {
+    console.error('Erro na campanha do lembrete dos 2 Drip Coffee:', err);
+  }
+}
+
 async function processarFilaReengajamentoWhatsApp() {
   // PAUSADA em 23/11/2026 (toggle em /admin/whatsapp, chave
   // "reengajamento_pausado" no banco — ver fluxoPausado): mesmo dia em que a
@@ -5835,6 +5908,7 @@ initDb().catch((err) => {
     setInterval(processarFilaFeedbackWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaReengajamentoWhatsApp, 60 * 60 * 1000);
+    setInterval(processarCampanhaLembreteBrinde, 5 * 60 * 1000);
     setInterval(processarFilaFollowUpInteresse, 60 * 60 * 1000);
     setInterval(processarFilaCobrancaPagamentoPendente, 60 * 60 * 1000);
     // A cada 10 min — só age mesmo dentro da hora das 8h, mas checa mais

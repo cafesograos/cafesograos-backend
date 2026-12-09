@@ -232,6 +232,7 @@ async function enviarTemplateWhatsApp(telefoneOuJid, nomeTemplate, parametros = 
 // grava um texto genérico.
 let textosTemplatesCache = null;
 let textosTemplatesCacheEm = 0;
+let statusTemplatesCache = new Map();
 async function textoDoTemplateWhatsApp(nomeTemplate, parametros = {}) {
   try {
     if (!textosTemplatesCache || Date.now() - textosTemplatesCacheEm > 60 * 60 * 1000) {
@@ -244,11 +245,14 @@ async function textoDoTemplateWhatsApp(nomeTemplate, parametros = {}) {
       const data = await res.json();
       if (!res.ok) return null;
       const mapa = new Map();
+      const status = new Map();
       for (const t of data.data || []) {
         if (t.language && t.language !== 'pt_BR') continue;
+        status.set(t.name, t.status);
         const corpo = (t.components || []).find((c) => c.type === 'BODY');
         if (corpo?.text) mapa.set(t.name, corpo.text);
       }
+      statusTemplatesCache = status;
       textosTemplatesCache = mapa;
       textosTemplatesCacheEm = Date.now();
     }
@@ -260,6 +264,19 @@ async function textoDoTemplateWhatsApp(nomeTemplate, parametros = {}) {
   } catch {
     return null;
   }
+}
+
+// 09/12/2026: diz se um template já foi aprovado pela Meta — usado pra trocar
+// pro template novo assim que aprovar, sem precisar publicar de novo.
+// Recarrega a lista a cada 10 min enquanto não estiver aprovado.
+let statusTemplatesConferidoEm = 0;
+async function templateAprovadoWhatsApp(nomeTemplate) {
+  if (statusTemplatesCache.get(nomeTemplate) !== 'APPROVED' && Date.now() - statusTemplatesConferidoEm > 10 * 60 * 1000) {
+    statusTemplatesConferidoEm = Date.now();
+    textosTemplatesCache = null;
+    await textoDoTemplateWhatsApp(nomeTemplate);
+  }
+  return statusTemplatesCache.get(nomeTemplate) === 'APPROVED';
 }
 
 // Baixa um arquivo de mídia que a Meta só manda como ID — precisa de duas
@@ -510,6 +527,7 @@ module.exports = {
   enviarImagemWhatsApp,
   enviarTemplateWhatsApp,
   textoDoTemplateWhatsApp,
+  templateAprovadoWhatsApp,
   definirHandlerMensagem,
   processarWebhookRecebido,
   getStatusConexao,
