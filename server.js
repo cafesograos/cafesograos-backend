@@ -5629,8 +5629,8 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
     // escrever "sair".
     await salvarMensagem(pool, telefone, 'user', texto);
     await registrarDescadastroWhatsApp(telefone);
-    await enviarMensagemWhatsApp(telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
-    await salvarRespostaAssistente(pool, telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
+    await enviarMensagemWhatsApp(telefone, 'Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊');
+    await salvarRespostaAssistente(pool, telefone, 'Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊');
     return;
   }
   // Mensagem do próprio dono pro número da loja: pode ser (a) a resposta
