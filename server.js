@@ -11,7 +11,8 @@ const { enviarEmailNovoPedido, enviarEmailConfirmacaoCliente, enviarEmailRastrei
 const { CATEGORIES, PRODUCTS } = require('./products');
 const { agendarBackupDiario } = require('./backup');
 const {
-  iniciarWhatsApp, enviarMensagemWhatsApp, enviarImagemWhatsApp, enviarTemplateWhatsApp,
+  iniciarWhatsApp, enviarMensagemWhatsApp, enviarImagemWhatsApp,
+  enviarTemplateWhatsApp: enviarTemplateWhatsAppMeta, textoDoTemplateWhatsApp,
   definirHandlerMensagem, processarWebhookRecebido,
   getStatusConexao: getStatusWhatsApp,
   executarEmFilaPorTelefone
@@ -1558,6 +1559,35 @@ function escapeHtml(value) {
   }[c]));
 }
 
+// 08/12/2026: toda mensagem automática (template) que sai pra um cliente
+// agora fica gravada no histórico da conversa, com role 'template' — antes
+// o lead ficava marcado "já entrei em contato" mas a mensagem não aparecia
+// em Conversas da IA, e a IA, quando o cliente respondia, não sabia o que
+// tinha sido mandado pra ele. Role própria (e não 'assistant') de propósito:
+// nenhuma regra que olha "a última resposta da IA" (retomar conversa, ritmo
+// de resposta) passa a contar mensagem automática como se fosse a IA
+// conversando. Avisos pro dono e pro João não entram (não são clientes).
+async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
+  const resultado = await enviarTemplateWhatsAppMeta(telefone, nomeTemplate, parametros);
+  try {
+    let digitos = String(telefone || '').replace(/\D/g, '');
+    if (digitos.length === 10 || digitos.length === 11) digitos = '55' + digitos;
+    const internos = [OWNER_WHATSAPP_NUMBER, JOAO_FINANCEIRO_WHATSAPP_NUMBER]
+      .map((n) => String(n || '').replace(/\D/g, '').slice(-11)).filter(Boolean);
+    if (pool && digitos && !internos.includes(digitos.slice(-11))) {
+      const texto = await textoDoTemplateWhatsApp(nomeTemplate, parametros)
+        || `(mensagem automática "${nomeTemplate}")`;
+      await pool.query(
+        'INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, $2, $3)',
+        [digitos, 'template', texto]
+      );
+    }
+  } catch (err) {
+    console.error(`Template ${nomeTemplate} enviado, mas não consegui gravar no histórico:`, err.message);
+  }
+  return resultado;
+}
+
 // Renderiza uma linha de whatsapp_mensagens como uma ou mais "bolhas" de
 // chat — a IA pode ter dividido a resposta em até 3 mensagens separadas
 // (ver "MENSAGENS MÚLTIPLAS" no prompt, delimitador "|||"), salvo como uma
@@ -1569,12 +1599,15 @@ function escapeHtml(value) {
 function renderizarBolhasMensagem(m) {
   const partesBrutas = m.role === 'assistant' ? dividirEmPartes(m.content) : [m.content].filter(Boolean);
   const partes = partesBrutas.length > 0 ? partesBrutas : ['(mensagem vazia)'];
+  const daLoja = m.role === 'assistant' || m.role === 'template';
+  const ehTemplate = m.role === 'template';
   return partes.map((parte, i) => `
-    <div style="align-self:${m.role === 'assistant' ? 'flex-end' : 'flex-start'};max-width:80%;">
-      <div class="pedido-card" style="background:${m.role === 'assistant' ? '#211714' : '#fff'};color:${m.role === 'assistant' ? '#fff' : '#211714'};padding:10px 14px;">
+    <div style="align-self:${daLoja ? 'flex-end' : 'flex-start'};max-width:80%;">
+      ${ehTemplate ? '<div class="pedido-detalhe" style="font-size:11px;margin-bottom:2px;text-align:right;">📨 Mensagem automática</div>' : ''}
+      <div class="pedido-card" style="background:${ehTemplate ? '#5c4033' : (daLoja ? '#211714' : '#fff')};color:${daLoja ? '#fff' : '#211714'};padding:10px 14px;">
         ${escapeHtml(parte).replace(/\n/g, '<br>')}
       </div>
-      ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${m.role === 'assistant' ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
+      ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${daLoja ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
     </div>
   `).join('');
 }
@@ -4648,7 +4681,7 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
           <div class="pedido-cliente">${escapeHtml(r.lead_nome || r.phone)}</div>
           <div class="pedido-data">${escapeHtml(new Date(r.ultima_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>
         </div>
-        <div class="pedido-detalhe">${r.ultima_role === 'assistant' ? '🤖' : '🗣️'} ${escapeHtml(textoPreview.slice(0, 140))}${textoPreview.length > 140 ? '…' : ''}</div>
+        <div class="pedido-detalhe">${r.ultima_role === 'assistant' ? '🤖' : (r.ultima_role === 'template' ? '📨' : '🗣️')} ${escapeHtml(textoPreview.slice(0, 140))}${textoPreview.length > 140 ? '…' : ''}</div>
         <div class="pedido-detalhe" style="margin-top:6px;color:#8a6f5c;">${r.total_mensagens} mensage${r.total_mensagens === 1 ? 'm' : 'ns'}</div>
       </a>
     `;

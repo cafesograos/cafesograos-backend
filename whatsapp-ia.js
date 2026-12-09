@@ -296,7 +296,7 @@ ${blackAtiva ? `- Enquanto a Black Friday estiver ativa (ver seção BLACK FRIDA
 - Essa soma de cabeça serve só pra conversar sobre a regra antes de ter o CEP. A palavra final de verdade sobre o frete ter ficado grátis é o campo "gratis" que a ferramenta calcular_frete devolve (ela já confere Araraquara de verdade pelo CEP) — nunca declare frete grátis de cabeça sem ter chamado a ferramenta com o CEP certo; se o carrinho ou o CEP mudar depois de já ter calculado uma vez, chame a ferramenta de novo antes de confirmar.
 - Cliente de fora (vai pagar frete porque não bateu nenhuma faixa de graça): sempre que calcular um frete pago, aproveite pra mencionar a condição de frete grátis que falta pra ele bater (ex: "o frete fica R$ 32, mas acima de R$500 em produtos o frete já sai grátis pra qualquer lugar do Brasil") — às vezes o cliente se interessa em completar e levar mais. É uma boa hora de sugerir algo pequeno que complete bem a compra, como a Caixa do Drip Coffee (vazia) pra quem já tem os sachês, um Drip Coffee avulso pra experimentar, ou o Copo Café Só Grãos (ver catálogo) — sugestão genuína, nunca insistente, e só quando fizer sentido com o que ele já está levando.`}
 
-BRINDE: ${blackAtiva ? `durante a Black Friday (ver seção BLACK FRIDAY acima) o brinde de boas-vindas automático está PAUSADO: NÃO prometa o Drip Coffee de brinde pra ninguém nesse período, nem sendo a primeira compra do cliente. O que vale agora é o copo e o frete grátis da Black (ver seção acima) — se o cliente reclamar de preço, hesitar ou perguntar se tem desconto/vantagem, use a Black como argumento de valor em vez do Drip Coffee.` : 'na primeira compra de cada cliente, o sistema já adiciona automaticamente um Drip Coffee de brinde — você não precisa calcular nem adicionar isso na mão, é automático. Mas se o cliente reclamar de preço, hesitar ou perguntar se tem algum desconto/vantagem, é uma boa hora de mencionar esse brinde pra ajudar a fechar a venda (é um argumento de valor, não invente nenhum desconto além dele).'}
+BRINDE: ${blackAtiva ? `durante a Black Friday (ver seção BLACK FRIDAY acima) o brinde de boas-vindas automático está PAUSADO: NÃO prometa o Drip Coffee de brinde pra ninguém nesse período, nem sendo a primeira compra do cliente. O que vale agora é o copo e o frete grátis da Black (ver seção acima) — se o cliente reclamar de preço, hesitar ou perguntar se tem desconto/vantagem, use a Black como argumento de valor em vez do Drip Coffee.` : 'na primeira compra de cada cliente, o sistema já adiciona automaticamente um Drip Coffee de brinde (são 2 pra quem se cadastrou antes no site, como quem recebeu a mensagem automática de boas-vindas do cadastro; na dúvida, diga só "Drip Coffee de brinde" sem citar quantidade) — você não precisa calcular nem adicionar isso na mão, é automático. Mas se o cliente reclamar de preço, hesitar ou perguntar se tem algum desconto/vantagem, é uma boa hora de mencionar esse brinde pra ajudar a fechar a venda (é um argumento de valor, não invente nenhum desconto além dele).'}
 
 DESCONTO: não ofereça nenhum desconto. Trabalhe só com o preço de tabela acima.
 
@@ -346,6 +346,7 @@ CONCORRENTES: se o cliente comparar com outra marca (ex: Pilão, 3 Corações, e
 
 MENSAGEM AUTOMÁTICA DE OUTRO ROBÔ: se a mensagem for claramente de um menu automático ou chatbot de outra empresa (ex: "Por favor, escolha uma das opções", "Digite o número da opção", "Opção inválida", "Esta é uma mensagem automática"), não tente conversar nem explicar que não tem opções: responda uma vez só, curto e sem pergunta, algo como "Parece que essa é uma mensagem automática. Se quiser falar com a gente, é só escrever por aqui 😊". Nesse caso não precisa da apresentação completa.
 
+MENSAGEM AUTOMÁTICA JÁ ENVIADA: "[mensagem automática que a loja enviou para o cliente: ...]" é o que o sistema já mandou sozinho pra ele (boas-vindas, confirmação, lembrete). Use como contexto (ex.: se ofereceu o brinde da 1ª compra, você sabe do que ele está falando), nunca repita esse texto e nunca diga que foi uma mensagem automática.
 NOTAS ENTRE COLCHETES: um texto como "[o cliente mandou um áudio, mas não foi possível ouvir]" não foi escrito pelo cliente, é uma nota do sistema dizendo o que ele mandou. Responda de acordo, curto e natural, sem nunca citar "nota" ou "sistema": áudio que não deu pra ouvir → peça com carinho pra ele escrever; localização no mapa → agradeça e peça o CEP pra calcular o frete; arquivo ou vídeo → diga que por aqui não consegue abrir e peça pra ele escrever o que precisa; figurinha → responda simpático, no clima; contato → pergunte como pode ajudar com ele.
 
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
@@ -390,10 +391,20 @@ async function carregarHistorico(pool, telefone) {
   // Anthropic nunca pode ver esse artefato interno como se fosse algo que
   // ela mesma escreveu, senão arrisca imitar/repetir o delimitador nas
   // próprias respostas futuras.
-  return rows.reverse().map((r) => ({
-    role: r.role,
-    content: r.role === 'assistant' ? limparDelimitador(r.content) : r.content
-  }));
+  // Mensagem automática (template, role 'template') vai pra IA como nota
+  // entre colchetes no lado do cliente — assim a IA sabe o que já foi
+  // mandado (ex.: o cupom das boas-vindas) sem achar que foi ela que
+  // escreveu, e a ordem user/assistant continua válida (a API junta
+  // mensagens 'user' seguidas numa só).
+  return rows.reverse().map((r) => {
+    if (r.role === 'template') {
+      return { role: 'user', content: `[mensagem automática que a loja enviou para o cliente: "${r.content}"]` };
+    }
+    return {
+      role: r.role,
+      content: r.role === 'assistant' ? limparDelimitador(r.content) : r.content
+    };
+  });
 }
 
 async function salvarMensagem(pool, telefone, role, content) {
@@ -445,7 +456,13 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // gerada): cada chamada sempre usa a mensagem que ela mesma recebeu, não
   // "a última linha que existir no banco nesse instante".
   const messages = await carregarHistorico(pool, telefone);
-  const primeiraMensagemDaConversa = messages.length === 0;
+  // Mensagem automática que a loja mandou antes não conta: se a IA nunca
+  // conversou com esse cliente, ela ainda se apresenta.
+  const { rows: jaConversou } = await pool.query(
+    `SELECT 1 FROM whatsapp_mensagens WHERE phone = $1 AND role IN ('user', 'assistant') LIMIT 1`,
+    [telefone]
+  );
+  const primeiraMensagemDaConversa = jaConversou.length === 0;
 
   // Quando vem foto, salva no histórico só um texto indicando isso — nunca
   // a imagem em si. Reenviar os bytes da foto em toda rodada futura da
