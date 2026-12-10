@@ -3975,6 +3975,35 @@ app.post('/api/cadastro-popup', formularioLimiter, async (req, res) => {
   }
 });
 
+// Checkout em 2 passos do carrinho (pedido do dono, 10/12/2026): chamado ao
+// terminar o passo 1 (CEP + nome + telefone), antes da pessoa ver o passo 2
+// (número/e-mail/CPF) -- guarda só um retrato de quem chegou até ali, caso
+// ela saia sem finalizar. Dado bruto só: nenhuma mensagem automática de
+// recuperação é enviada a partir daqui ainda (decisão separada, em aberto).
+// Resposta sempre 200/204 mesmo em erro de validação -- o front chama isso
+// com fetch().catch() sem nunca travar o avanço pro passo 2 por causa disso.
+app.post('/api/carrinho-abandonado', formularioLimiter, async (req, res) => {
+  try {
+    if (!pool) return res.status(204).end();
+    const nome = String(req.body?.nome || '').trim().slice(0, 100);
+    const telefone = String(req.body?.telefone || '').trim().slice(0, 30);
+    const cepDigits = String(req.body?.cep || '').replace(/\D/g, '').slice(0, 8);
+    const itens = Array.isArray(req.body?.itens) ? req.body.itens.slice(0, 50) : [];
+    const valor = Number(req.body?.valor);
+
+    if (!nome || telefone.replace(/\D/g, '').length < 10) return res.status(204).end();
+
+    await pool.query(
+      'INSERT INTO carrinhos_abandonados (name, phone, cep, itens, valor) VALUES ($1, $2, $3, $4, $5)',
+      [nome, telefone, cepDigits || null, JSON.stringify(itens), Number.isFinite(valor) ? valor : null]
+    );
+    res.status(204).end();
+  } catch (err) {
+    console.error('Erro ao salvar carrinho abandonado (não afeta o checkout):', err);
+    res.status(204).end();
+  }
+});
+
 // Lista de contatos captados, protegida por senha. Quem se cadastra no popup
 // recebe uma mensagem automática de boas-vindas no WhatsApp 3 min depois (ver
 // /admin/whatsapp) — fora isso, contato continua manual, feito por você.
