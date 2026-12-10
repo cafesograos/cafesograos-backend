@@ -253,6 +253,24 @@ async function initDb() {
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS whatsapp_reengajamento_contagem INTEGER DEFAULT 0;`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS whatsapp_reengajamento_enviado_em TIMESTAMPTZ;`);
 
+  // Checkout em 2 passos (pedido do dono, 10/12/2026): ao terminar o passo 1
+  // (CEP + nome + telefone), o site salva aqui quem chegou até ali mas pode
+  // nunca ter finalizado -- dado bruto só, nenhuma mensagem automática é
+  // enviada a partir desta tabela ainda (isso é uma decisão separada, a ser
+  // tomada depois, antes de qualquer automação ler esses registros).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS carrinhos_abandonados (
+      id SERIAL PRIMARY KEY,
+      name TEXT,
+      phone TEXT,
+      cep TEXT,
+      itens JSONB,
+      valor NUMERIC,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_carrinhos_abandonados_phone ON carrinhos_abandonados (phone);`);
+
   // Follow-up de conversa com interesse real que esfriou sem fechar pedido
   // (diferente do reengajamento acima, que é por cadastro/lead a cada 7 dias):
   // a IA marca aqui quando o cliente se despede/adia decisão numa conversa
