@@ -11,7 +11,8 @@ const { enviarEmailNovoPedido, enviarEmailConfirmacaoCliente, enviarEmailRastrei
 const { CATEGORIES, PRODUCTS } = require('./products');
 const { agendarBackupDiario } = require('./backup');
 const {
-  iniciarWhatsApp, enviarMensagemWhatsApp, enviarImagemWhatsApp, enviarTemplateWhatsApp,
+  iniciarWhatsApp, enviarMensagemWhatsApp, enviarImagemWhatsApp,
+  enviarTemplateWhatsApp: enviarTemplateWhatsAppMeta, textoDoTemplateWhatsApp, templateAprovadoWhatsApp,
   definirHandlerMensagem, processarWebhookRecebido,
   getStatusConexao: getStatusWhatsApp,
   executarEmFilaPorTelefone
@@ -1103,7 +1104,18 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
         console.log(`[WhatsApp] Automações pausadas, pulando confirmação de compra do pedido #${order.id}.`);
       } else {
         const telefoneOrder = telefoneParaE164(order.customer_phone);
-        if (telefoneOrder) {
+        // 08/12/2026: confirmação também é mensagem iniciada pela loja -- só
+        // pra pedido do site (aviso de consentimento), cliente que autorizou
+        // na conversa ou que escreveu pra gente nas últimas 24h.
+        const podeConfirmar = telefoneOrder && (
+          order.canal_venda === 'site'
+          || (await pool.query(`SELECT 1 FROM whatsapp_consentimento_pedido WHERE telefone = $1`, [String(order.customer_phone || '').replace(/\D/g, '').slice(-11)])).rows.length > 0
+          || await clienteDentroDaJanela24h(telefoneOrder)
+        );
+        if (telefoneOrder && !podeConfirmar) {
+          console.log(`[WhatsApp] Confirmação do pedido #${order.id} não enviada — canal ${order.canal_venda || '?'} sem autorização de WhatsApp.`);
+        }
+        if (podeConfirmar) {
           const primeiroNomeOrder = order.customer_name ? String(order.customer_name).trim().split(' ')[0] : 'cliente';
           await enviarTemplateWhatsApp(telefoneOrder, WHATSAPP_TEMPLATES.confirmacao_compra, { nome_cliente: primeiroNomeOrder, numero_pedido: order.id });
         }
@@ -1547,6 +1559,35 @@ function escapeHtml(value) {
   }[c]));
 }
 
+// 08/12/2026: toda mensagem automática (template) que sai pra um cliente
+// agora fica gravada no histórico da conversa, com role 'template' — antes
+// o lead ficava marcado "já entrei em contato" mas a mensagem não aparecia
+// em Conversas da IA, e a IA, quando o cliente respondia, não sabia o que
+// tinha sido mandado pra ele. Role própria (e não 'assistant') de propósito:
+// nenhuma regra que olha "a última resposta da IA" (retomar conversa, ritmo
+// de resposta) passa a contar mensagem automática como se fosse a IA
+// conversando. Avisos pro dono e pro João não entram (não são clientes).
+async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
+  const resultado = await enviarTemplateWhatsAppMeta(telefone, nomeTemplate, parametros);
+  try {
+    let digitos = String(telefone || '').replace(/\D/g, '');
+    if (digitos.length === 10 || digitos.length === 11) digitos = '55' + digitos;
+    const internos = [OWNER_WHATSAPP_NUMBER, JOAO_FINANCEIRO_WHATSAPP_NUMBER]
+      .map((n) => String(n || '').replace(/\D/g, '').slice(-11)).filter(Boolean);
+    if (pool && digitos && !internos.includes(digitos.slice(-11))) {
+      const texto = await textoDoTemplateWhatsApp(nomeTemplate, parametros)
+        || `(mensagem automática "${nomeTemplate}")`;
+      await pool.query(
+        'INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, $2, $3)',
+        [digitos, 'template', texto]
+      );
+    }
+  } catch (err) {
+    console.error(`Template ${nomeTemplate} enviado, mas não consegui gravar no histórico:`, err.message);
+  }
+  return resultado;
+}
+
 // Renderiza uma linha de whatsapp_mensagens como uma ou mais "bolhas" de
 // chat — a IA pode ter dividido a resposta em até 3 mensagens separadas
 // (ver "MENSAGENS MÚLTIPLAS" no prompt, delimitador "|||"), salvo como uma
@@ -1558,12 +1599,15 @@ function escapeHtml(value) {
 function renderizarBolhasMensagem(m) {
   const partesBrutas = m.role === 'assistant' ? dividirEmPartes(m.content) : [m.content].filter(Boolean);
   const partes = partesBrutas.length > 0 ? partesBrutas : ['(mensagem vazia)'];
+  const daLoja = m.role === 'assistant' || m.role === 'template';
+  const ehTemplate = m.role === 'template';
   return partes.map((parte, i) => `
-    <div style="align-self:${m.role === 'assistant' ? 'flex-end' : 'flex-start'};max-width:80%;">
-      <div class="pedido-card" style="background:${m.role === 'assistant' ? '#211714' : '#fff'};color:${m.role === 'assistant' ? '#fff' : '#211714'};padding:10px 14px;">
+    <div style="align-self:${daLoja ? 'flex-end' : 'flex-start'};max-width:80%;">
+      ${ehTemplate ? '<div class="pedido-detalhe" style="font-size:11px;margin-bottom:2px;text-align:right;">📨 Mensagem automática</div>' : ''}
+      <div class="pedido-card" style="background:${ehTemplate ? '#5c4033' : (daLoja ? '#211714' : '#fff')};color:${daLoja ? '#fff' : '#211714'};padding:10px 14px;">
         ${escapeHtml(parte).replace(/\n/g, '<br>')}
       </div>
-      ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${m.role === 'assistant' ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
+      ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${daLoja ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
     </div>
   `).join('');
 }
@@ -2798,6 +2842,7 @@ async function temConsentimentoMarketingWhatsApp(telefone) {
        ) OR EXISTS (
          SELECT 1 FROM orders
          WHERE created_at >= $3
+           AND canal_venda = 'site'
            AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1
        )`,
       [digits, DATA_CONSENTIMENTO_WHATSAPP_POPUP, DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
@@ -2817,6 +2862,16 @@ async function registrarDescadastroWhatsApp(telefone) {
   const digits = ultimosDigitosTelefone(telefone);
   if (!digits) return;
   await pool.query(`INSERT INTO whatsapp_opt_out (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
+}
+
+// Autorização dada na conversa com a IA pra receber avisos do pedido (ver
+// whatsapp_consentimento_pedido em db.js). Feedback e cobrança de pedido
+// feito pela IA (canal_venda 'whatsapp_ia') só saem pra quem está lá.
+async function registrarAutorizacaoPedidoWhatsApp(telefone) {
+  if (!pool) return;
+  const digits = String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (digits.length < 10) return;
+  await pool.query(`INSERT INTO whatsapp_consentimento_pedido (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
 }
 
 async function estaDescadastradoWhatsApp(telefone) {
@@ -2845,6 +2900,12 @@ async function estaDescadastradoWhatsApp(telefone) {
 // confirme "APPROVED" na Graph API antes de religar.
 const WHATSAPP_TEMPLATES = {
   boas_vindas: 'boas_vindas_cadastro_v2',
+  // 09/12/2026, pedido do dono: boas-vindas mais humana, assinada por ele e
+  // lembrando os 2 Drip Coffee; usada assim que a Meta aprovar (ver fila).
+  boas_vindas_nova: 'boas_vindas_alberto_v3',
+  // Lembrete único dos 2 Drip Coffee pra quem recebeu as boas-vindas e não
+  // respondeu (ver processarCampanhaLembreteBrinde).
+  lembrete_brinde: 'lembrete_brinde_alberto_v1',
   confirmacao_compra: 'confirmacao_pedido_v2',
   feedback_pedido: 'feedback_pedido_cafe_v2',
   lembrete_recompra: 'lembrete_recompra_cafe_v2',
@@ -4439,6 +4500,7 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         // Simulação nunca grava descadastro de verdade nem avisa o João.
         registrarDescadastro: async () => {},
         notificarAtacado: async () => {},
+        registrarAutorizacaoPedido: async () => {},
         // Usa a função real (só leitura, sem risco nenhum na simulação): sem
         // isso, o teste sempre tratava o número de teste como desconhecido,
         // então nunca reproduzia como a IA trata um contato cadastrado (ex:
@@ -4654,7 +4716,7 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
           <div class="pedido-cliente">${escapeHtml(r.lead_nome || r.phone)}</div>
           <div class="pedido-data">${escapeHtml(new Date(r.ultima_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>
         </div>
-        <div class="pedido-detalhe">${r.ultima_role === 'assistant' ? '🤖' : '🗣️'} ${escapeHtml(textoPreview.slice(0, 140))}${textoPreview.length > 140 ? '…' : ''}</div>
+        <div class="pedido-detalhe">${r.ultima_role === 'assistant' ? '🤖' : (r.ultima_role === 'template' ? '📨' : '🗣️')} ${escapeHtml(textoPreview.slice(0, 140))}${textoPreview.length > 140 ? '…' : ''}</div>
         <div class="pedido-detalhe" style="margin-top:6px;color:#8a6f5c;">${r.total_mensagens} mensage${r.total_mensagens === 1 ? 'm' : 'ns'}</div>
       </a>
     `;
@@ -4772,7 +4834,10 @@ async function processarFilaBoasVindasWhatsApp() {
         const primeiroNomeLead = String(lead.name || '').trim().split(' ')[0];
         const nomeFormatado = primeiroNomeLead || 'cliente';
         try {
-          await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.boas_vindas, { nome_cliente: nomeFormatado });
+          // 09/12/2026: boas-vindas nova, no tom do dono, assim que a Meta aprovar.
+          const templateBoasVindas = await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_nova)
+            ? WHATSAPP_TEMPLATES.boas_vindas_nova : WHATSAPP_TEMPLATES.boas_vindas;
+          await enviarTemplateWhatsApp(telefone, templateBoasVindas, { nome_cliente: nomeFormatado });
           console.log(`WhatsApp de boas-vindas enviado pro lead #${lead.id}.`);
           enviouComSucesso = true;
         } catch (err) {
@@ -4819,6 +4884,13 @@ async function processarFilaFeedbackWhatsApp() {
        WHERE status = 'approved' AND whatsapp_feedback_enviado_em IS NULL
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at >= $1
+         -- 08/12/2026: só pedido do site (passou pelo aviso de consentimento) ou
+         -- cliente que autorizou na conversa; pedido de vendedor/IA sem
+         -- autorização não recebe
+         AND (canal_venda = 'site' OR EXISTS (
+           SELECT 1 FROM whatsapp_consentimento_pedido c
+           WHERE c.telefone = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
+         ))
          AND created_at <= now() - interval '10 days'
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
@@ -4875,12 +4947,32 @@ async function processarFilaRecompraWhatsApp() {
          AND customer_phone IS NOT NULL AND customer_phone <> ''
          AND created_at <= now() - interval '30 days'
          AND created_at >= $1
+         -- 08/12/2026: compra feita pela IA no WhatsApp não passou pelo aviso
+         -- de consentimento do site -- não vale como opt-in de Marketing.
+         AND canal_venda = 'site'
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
-      if (telefone && await estaDescadastradoWhatsApp(telefone)) {
+      // 08/12/2026: não manda "seu café deve estar acabando" pra quem já
+      // comprou de novo depois desse pedido, nem um 2º lembrete pra quem já
+      // recebeu um nos últimos 25 dias (cliente com 2 pedidos recebia 2).
+      const digitosRecompra = String(pedido.customer_phone || '').replace(/\D/g, '').slice(-11);
+      const { rows: jaRecomprouOuAvisado } = await pool.query(
+        `SELECT 1 FROM orders o2
+         WHERE o2.id <> $1
+           AND RIGHT(regexp_replace(o2.customer_phone, '\\D', '', 'g'), 11) = $2
+           AND (
+             (o2.status = 'approved' AND o2.created_at > (SELECT created_at FROM orders WHERE id = $1))
+             OR o2.whatsapp_recompra_enviado_em > now() - interval '25 days'
+           )
+         LIMIT 1`,
+        [pedido.id, digitosRecompra]
+      );
+      if (jaRecomprouOuAvisado.length > 0) {
+        console.log(`Lembrete de recompra pulado pro pedido #${pedido.id} — cliente já recomprou ou já foi lembrado.`);
+      } else if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Lembrete de recompra pulado pro pedido #${pedido.id} — telefone pediu "SAIR" antes.`);
       } else if (telefone) {
         const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
@@ -4918,6 +5010,70 @@ const DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT = '2026-11-28 18:00:59-03';
 // ao bater o limite. Pedido do dono (2026-11-08): nem "só 1 vez" nem
 // "semanal sem limite" — um meio-termo pra não cansar quem nunca responde,
 // mas sem desistir cedo demais de quem só precisava de mais um empurrão.
+// 09/12/2026, pedido do dono: disparo ÚNICO, no dia 09/12 a partir das 10h
+// (Brasília), pra quem recebeu as boas-vindas até 08/12 e nunca respondeu —
+// lembra os 2 Drip Coffee, assinado pelo Alberto. 1 envio a cada 5 min.
+// Cada pessoa recebe no máximo 1 vez (a mensagem fica gravada na conversa e
+// é o que impede repetir). Pula quem pediu pra sair, quem já respondeu e
+// quem já comprou. Só sai com o template aprovado; se a Meta aprovar depois
+// das 10h, começa quando aprovar (até as 18h do dia 11/12, e então para).
+async function processarCampanhaLembreteBrinde() {
+  if (!pool || getStatusWhatsApp() !== 'conectado') return;
+  if (automacoesWhatsAppPausadas()) return;
+  const agora = new Date();
+  if (agora < new Date('2026-12-09T10:00:00-03:00') || agora > new Date('2026-12-11T18:00:00-03:00')) return;
+  if (!dentroDoHorarioComercial()) return;
+  try {
+    if (!(await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_brinde))) return;
+    const { rows } = await pool.query(
+      `SELECT l.id, l.name, t.phone
+       FROM (
+         SELECT DISTINCT phone FROM whatsapp_mensagens
+         WHERE role = 'template' AND content LIKE '%Que bom ter você por aqui%'
+           AND created_at < '2026-12-09T00:00:00-03:00'
+       ) t
+       JOIN LATERAL (
+         SELECT id, name FROM leads l2
+         WHERE l2.cadastro_popup = true AND l2.created_at >= $1 AND l2.phone <> ''
+           AND RIGHT(regexp_replace(l2.phone, '\\D', '', 'g'), 11) = RIGHT(t.phone, 11)
+         ORDER BY l2.created_at DESC LIMIT 1
+       ) l ON true
+       WHERE NOT EXISTS (SELECT 1 FROM whatsapp_mensagens m WHERE m.phone = t.phone AND m.role = 'user')
+         AND NOT EXISTS (SELECT 1 FROM whatsapp_mensagens m WHERE m.phone = t.phone AND m.role = 'template'
+                         AND (m.content LIKE '%continuam garantidos%' OR m.content LIKE '%lembrete_brinde%'))
+         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone <> ''
+                         AND RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11) = RIGHT(t.phone, 11))
+       ORDER BY t.phone
+       LIMIT 1`,
+      [DATA_CONSENTIMENTO_WHATSAPP_POPUP]
+    );
+    for (const lead of rows) {
+      if (await estaDescadastradoWhatsApp(lead.phone)) {
+        // grava um marcador pra não tentar de novo a cada 5 min
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: pediu pra sair)')`, [lead.phone]);
+        continue;
+      }
+      // Nome em maiúsculas ("ANTONIO") vira "Antonio"; nome de 1-2 letras
+      // ("K", "Na") deixaria a mensagem com cara de robô — esse fica de fora.
+      const bruto = String(lead.name || '').trim().split(/\s+/)[0] || '';
+      const primeiroNome = bruto.charAt(0).toLocaleUpperCase('pt-BR') + bruto.slice(1).toLocaleLowerCase('pt-BR');
+      if (primeiroNome.length < 3) {
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: nome curto demais)')`, [lead.phone]);
+        continue;
+      }
+      try {
+        await enviarTemplateWhatsApp(lead.phone, WHATSAPP_TEMPLATES.lembrete_brinde, { nome_cliente: primeiroNome });
+        console.log(`Lembrete dos 2 Drip Coffee enviado pro lead #${lead.id}.`);
+      } catch (err) {
+        console.error(`Falha no lembrete dos 2 Drip Coffee pro lead #${lead.id}:`, err.message);
+        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', $2)`, [lead.phone, `(lembrete_brinde falhou: ${String(err.message).slice(0, 120)})`]);
+      }
+    }
+  } catch (err) {
+    console.error('Erro na campanha do lembrete dos 2 Drip Coffee:', err);
+  }
+}
+
 async function processarFilaReengajamentoWhatsApp() {
   // PAUSADA em 23/11/2026 (toggle em /admin/whatsapp, chave
   // "reengajamento_pausado" no banco — ver fluxoPausado): mesmo dia em que a
@@ -5046,6 +5202,13 @@ async function processarFilaCobrancaPagamentoPendente() {
        WHERE o.status = 'pending'
          AND o.customer_phone IS NOT NULL AND o.customer_phone <> ''
          AND COALESCE(o.whatsapp_cobranca_contagem, 0) < $1
+         -- 08/12/2026: só pedido do site (passou pelo aviso de consentimento) ou
+         -- cliente que autorizou na conversa; pedido de vendedor/IA sem
+         -- autorização não recebe
+         AND (o.canal_venda = 'site' OR EXISTS (
+           SELECT 1 FROM whatsapp_consentimento_pedido c
+           WHERE c.telefone = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         ))
          AND (
            (COALESCE(o.whatsapp_cobranca_contagem, 0) = 0 AND o.created_at <= now() - interval '24 hours')
            OR (COALESCE(o.whatsapp_cobranca_contagem, 0) = 1 AND o.whatsapp_cobranca_enviado_em <= now() - interval '2 days')
@@ -5065,11 +5228,33 @@ async function processarFilaCobrancaPagamentoPendente() {
              AND o2.created_at >= o.created_at
              AND RIGHT(regexp_replace(o2.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
          )
+         -- 08/12/2026: cobrança é por CLIENTE, não por pedido. Quem gera o
+         -- Pix várias vezes (ex.: 6 tentativas da mesma compra) recebia uma
+         -- série de lembretes pra cada pedido (já aconteceu: 2 lembretes com
+         -- 1h de diferença pro mesmo telefone). Agora só o pedido pendente
+         -- mais recente do telefone entra na fila...
+         AND NOT EXISTS (
+           SELECT 1 FROM orders o3
+           WHERE o3.status = 'pending' AND o3.created_at > o.created_at
+             AND RIGHT(regexp_replace(o3.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         )
+         -- ...e no máximo 1 lembrete por telefone a cada 20h.
+         AND NOT EXISTS (
+           SELECT 1 FROM orders o4
+           WHERE o4.id <> o.id AND o4.whatsapp_cobranca_enviado_em > now() - interval '20 hours'
+             AND RIGHT(regexp_replace(o4.customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         )
        ORDER BY o.created_at ASC LIMIT 1`,
       [LIMITE_MENSAGENS]
     );
     for (const pedido of rows) {
       const telefone = telefoneParaE164(pedido.customer_phone);
+      if (telefone && await estaDescadastradoWhatsApp(telefone)) {
+        // Pediu pra sair: não cobra mais esse pedido (encerra a série).
+        console.log(`Cobrança pulada pro pedido #${pedido.id} — telefone pediu pra sair.`);
+        await pool.query(`UPDATE orders SET whatsapp_cobranca_contagem = $1 WHERE id = $2`, [LIMITE_MENSAGENS, pedido.id]);
+        continue;
+      }
       if (telefone) {
         const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
         try {
@@ -5169,6 +5354,36 @@ async function processarFilaFollowUpInteresse() {
 // de 10 min nessa 1h, dá pra zerar até 30 conversas esfriadas numa única
 // manhã (contra 6 antes), sem tirar o espaçamento entre envios que evita
 // parecer rajada de mensagem pro WhatsApp.
+// Despedida ou fechamento curto ("obrigado", "valeu, tchau", "ok, combinado"):
+// a conversa terminou bem, não "ficou parada".
+const PADRAO_DESPEDIDA = /^(ok+|okay|blz|beleza|show|top|perfeito|combinado|certo|ta bom|tá bom|fechado|obrigad[oa]s?|obg|valeu|vlw|tchau|ate mais|até mais|ate logo|até logo|falou|flw|abraco|abraço|abs|bom dia|boa tarde|boa noite|amem|amém|deus te abencoe|deus te abençoe|tmj)([\s!.,;:]+(ok+|obrigad[oa]s?|valeu|tchau|ate mais|até mais|abraco|abraço|abs|boa noite|bom dia|boa tarde|deus abencoe|deus abençoe|pela ajuda|tmj|😊|🙏|👍))*[\s!.,;:😊🙏👍]*$/iu;
+
+async function motivoParaNaoRetomarConversa(phone) {
+  if (await estaDescadastradoWhatsApp(phone)) return 'pediu pra sair';
+  const digitos = String(phone || '').replace(/\D/g, '').slice(-11);
+  const { rows: escal } = await pool.query(
+    `SELECT 1 FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days'
+       AND RIGHT(regexp_replace(telefone_cliente, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+    [digitos]
+  );
+  if (escal.length) return 'está esperando resposta da equipe';
+  const { rows: pedidos } = await pool.query(
+    `SELECT 1 FROM orders WHERE created_at > now() - interval '36 hours'
+       AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+    [digitos]
+  );
+  if (pedidos.length) return 'fez pedido nas últimas 36h (cobrança/confirmação já cuidam)';
+  const { rows: ultimaCliente } = await pool.query(
+    `SELECT content FROM whatsapp_mensagens WHERE phone = $1 AND role = 'user' ORDER BY created_at DESC LIMIT 1`,
+    [phone]
+  );
+  const texto = String(ultimaCliente[0]?.content || '').trim();
+  if (!texto) return 'nunca escreveu';
+  if (pareceMensagemDeRobo(texto)) return 'parece robô de outra empresa';
+  if (texto.length <= 60 && PADRAO_DESPEDIDA.test(texto.normalize('NFC'))) return 'já tinha se despedido';
+  return null;
+}
+
 async function processarFilaRetomarConversaWhatsApp() {
   // DESATIVADA em 23/11/2026 (toggle em /admin/whatsapp, chave
   // "retomar_conversa_pausado" no banco — ver fluxoPausado): a conta do
@@ -5206,6 +5421,14 @@ async function processarFilaRetomarConversaWhatsApp() {
     );
     for (const { phone } of rows) {
       try {
+        // 08/12/2026: antes mandava pra qualquer conversa parada, inclusive
+        // pra quem tinha acabado de pedir pra sair, quem já tinha se
+        // despedido, quem estava esperando a equipe e robô de outra empresa.
+        const motivoPular = await motivoParaNaoRetomarConversa(phone);
+        if (motivoPular) {
+          console.log(`Retomada de conversa pulada pra ${phone} — ${motivoPular}.`);
+          continue;
+        }
         const { rows: leadRows } = await pool.query(
           `SELECT name FROM leads WHERE regexp_replace(phone, '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') LIMIT 1`,
           [phone]
@@ -5508,8 +5731,8 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
     // escrever "sair".
     await salvarMensagem(pool, telefone, 'user', texto);
     await registrarDescadastroWhatsApp(telefone);
-    await enviarMensagemWhatsApp(telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
-    await salvarRespostaAssistente(pool, telefone, 'Prontinho, você não vai mais receber mensagens de divulgação da Café Só Grãos por aqui. Se precisar de alguma coisa sobre um pedido, é só chamar normalmente.');
+    await enviarMensagemWhatsApp(telefone, 'Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊');
+    await salvarRespostaAssistente(pool, telefone, 'Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊');
     return;
   }
   // Mensagem do próprio dono pro número da loja: pode ser (a) a resposta
@@ -5544,7 +5767,10 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       // escalacao_id certo (ou pergunta, se não for óbvio) — ver
       // montarSystemPromptAdmin em whatsapp-ia.js.
       const { rows: escalacoesPendentes } = await pool.query(
-        `SELECT id, telefone_cliente, motivo FROM whatsapp_escalacoes WHERE respondido_em IS NULL ORDER BY created_at ASC`
+        // 08/12/2026: só as dos últimos 3 dias -- mais antiga que isso já
+        // passou da janela de 24h do cliente (não dá pra repassar texto livre)
+        // e ficava pendurada confundindo a escolha de "qual cliente".
+        `SELECT id, telefone_cliente, motivo FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days' ORDER BY created_at ASC`
       );
       console.log(`[whatsapp-ia] mensagem do dono${escalacoesPendentes.length ? ` (${escalacoesPendentes.length} escalação(ões) pendente(s))` : ''}: "${texto.slice(0, 80)}"`);
       const resposta = await responderDono(texto, {
@@ -5607,10 +5833,11 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   }
   console.log(`[whatsapp-ia] gerando resposta pra ${telefone}...`);
   try {
-    const { texto: resposta, partes, esperaMs } = await responderMensagem(telefone, texto, {
+    const { texto: resposta, partes, esperaMs, textoParaHistorico } = await responderMensagem(telefone, texto, {
       pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento,
       registrarDescadastro: registrarDescadastroWhatsApp,
       notificarAtacado: notificarAtacadoJoao,
+      registrarAutorizacaoPedido: registrarAutorizacaoPedidoWhatsApp,
       blackFridayInfo: blackFridayInfoParaPrompt(),
       enviarImagemPromocional: enviarImagemPromocionalViaAtendimento
     }, imagens);
@@ -5655,7 +5882,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       // isolado): calcularEsperaMs usa o created_at desta linha como "quando
       // a resposta anterior foi enviada" pra calcular o ritmo da próxima, e
       // salvar antes da espera/envio inflaria esse tempo artificialmente.
-      await salvarRespostaAssistente(pool, telefone, resposta);
+      await salvarRespostaAssistente(pool, telefone, textoParaHistorico || resposta);
       console.log(`[whatsapp-ia] ${sucessos}/${partes.length} parte(s) da resposta enviada(s) pra ${jidOriginal || telefone}.`);
     }
   } catch (err) {
@@ -5710,6 +5937,7 @@ initDb().catch((err) => {
     setInterval(processarFilaFeedbackWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaReengajamentoWhatsApp, 60 * 60 * 1000);
+    setInterval(processarCampanhaLembreteBrinde, 5 * 60 * 1000);
     setInterval(processarFilaFollowUpInteresse, 60 * 60 * 1000);
     setInterval(processarFilaCobrancaPagamentoPendente, 60 * 60 * 1000);
     // A cada 10 min — só age mesmo dentro da hora das 8h, mas checa mais

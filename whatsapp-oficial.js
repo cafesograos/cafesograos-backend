@@ -224,6 +224,61 @@ async function enviarTemplateWhatsApp(telefoneOuJid, nomeTemplate, parametros = 
   return data;
 }
 
+// 08/12/2026: texto de um template já preenchido com os valores — pra gravar
+// no histórico da conversa o que o cliente realmente recebeu (antes só
+// marcava "já entrei em contato" no lead, e a mensagem não aparecia em
+// Conversas nem a IA sabia que ela tinha sido enviada). Busca os textos
+// aprovados na Meta uma vez por hora; se falhar, devolve null e quem chama
+// grava um texto genérico.
+let textosTemplatesCache = null;
+let textosTemplatesCacheEm = 0;
+let statusTemplatesCache = new Map();
+async function textoDoTemplateWhatsApp(nomeTemplate, parametros = {}) {
+  try {
+    if (!textosTemplatesCache || Date.now() - textosTemplatesCacheEm > 60 * 60 * 1000) {
+      const wabaId = process.env.WHATSAPP_WABA_ID;
+      const token = process.env.WHATSAPP_TOKEN;
+      if (!wabaId || !token) return null;
+      const res = await fetch(`${GRAPH_API_BASE}/${wabaId}/message_templates?fields=name,language,components&limit=200`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok) return null;
+      const mapa = new Map();
+      const status = new Map();
+      for (const t of data.data || []) {
+        if (t.language && t.language !== 'pt_BR') continue;
+        status.set(t.name, t.status);
+        const corpo = (t.components || []).find((c) => c.type === 'BODY');
+        if (corpo?.text) mapa.set(t.name, corpo.text);
+      }
+      statusTemplatesCache = status;
+      textosTemplatesCache = mapa;
+      textosTemplatesCacheEm = Date.now();
+    }
+    const texto = textosTemplatesCache.get(nomeTemplate);
+    if (!texto) return null;
+    return texto.replace(/\{\{\s*([\w]+)\s*\}\}/g, (inteiro, nome) => (
+      Object.prototype.hasOwnProperty.call(parametros, nome) ? String(parametros[nome]) : inteiro
+    ));
+  } catch {
+    return null;
+  }
+}
+
+// 09/12/2026: diz se um template já foi aprovado pela Meta — usado pra trocar
+// pro template novo assim que aprovar, sem precisar publicar de novo.
+// Recarrega a lista a cada 10 min enquanto não estiver aprovado.
+let statusTemplatesConferidoEm = 0;
+async function templateAprovadoWhatsApp(nomeTemplate) {
+  if (statusTemplatesCache.get(nomeTemplate) !== 'APPROVED' && Date.now() - statusTemplatesConferidoEm > 10 * 60 * 1000) {
+    statusTemplatesConferidoEm = Date.now();
+    textosTemplatesCache = null;
+    await textoDoTemplateWhatsApp(nomeTemplate);
+  }
+  return statusTemplatesCache.get(nomeTemplate) === 'APPROVED';
+}
+
 // Baixa um arquivo de mídia que a Meta só manda como ID — precisa de duas
 // chamadas: a primeira pra pegar a URL real de download (temporária, exige
 // o token de novo), a segunda pra baixar o arquivo em si (também exige o
@@ -405,6 +460,13 @@ function processarWebhookRecebido(body) {
         if (status.status === 'failed') {
           const erro = status.errors?.[0];
           console.error(`[whatsapp-oficial] ENTREGA FALHOU pra ${status.recipient_id}: (#${erro?.code}) ${erro?.title || erro?.message || 'sem detalhe'}`);
+          // 08/12/2026: antes ficava só no log -- um template rejeitado pela
+          // Meta (ex.: limite de Marketing por pessoa) passava despercebido.
+          try {
+            require('@sentry/node').captureMessage(`WhatsApp: entrega falhou (#${erro?.code}) ${erro?.title || erro?.message || ''}`.trim(), {
+              level: 'warning', extra: { recipient: status.recipient_id, msgId: status.id, erro }
+            });
+          } catch (_) { /* Sentry indisponível não pode quebrar o webhook */ }
         } else {
           console.log(`[whatsapp-oficial] status "${status.status}" pra ${status.recipient_id} (msg ${status.id}).`);
         }
@@ -464,6 +526,8 @@ module.exports = {
   enviarMensagemWhatsApp,
   enviarImagemWhatsApp,
   enviarTemplateWhatsApp,
+  textoDoTemplateWhatsApp,
+  templateAprovadoWhatsApp,
   definirHandlerMensagem,
   processarWebhookRecebido,
   getStatusConexao,
