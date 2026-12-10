@@ -239,7 +239,7 @@ async function textoDoTemplateWhatsApp(nomeTemplate, parametros = {}) {
       const wabaId = process.env.WHATSAPP_WABA_ID;
       const token = process.env.WHATSAPP_TOKEN;
       if (!wabaId || !token) return null;
-      const res = await fetch(`${GRAPH_API_BASE}/${wabaId}/message_templates?fields=name,language,components&limit=200`, {
+      const res = await fetch(`${GRAPH_API_BASE}/${wabaId}/message_templates?fields=name,language,status,components&limit=200`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json();
