@@ -1084,6 +1084,9 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
     // ou seja, sem isso, uma falha nessa hora ficava permanente e silenciosa.
     // Cada e-mail é isolado (um falhar não impede o outro) e vai pro Sentry
     // pra aparecer no monitoramento em vez de sumir num console.error perdido.
+    // Aviso pro sistema de vendas (ver enviarPedidoAoSistemaVendas) — nunca
+    // derruba a aprovação; se falhar, a fila de 10 em 10 min tenta de novo.
+    await enviarPedidoAoSistemaVendas(order).catch((err) => console.error('[sistema-vendas]', err.message));
     try {
       await enviarEmailNovoPedido(order);
     } catch (err) {
@@ -1132,6 +1135,97 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
 // confiamos nele sozinho — sempre confirmamos com uma chamada nossa pra
 // /payment_check antes de aprovar o pedido, e conferimos se o valor pago bate
 // com o total salvo (mesmo cuidado que já temos em /api/create-preference).
+// 11/12/2026, combinado com o dono: todo pedido PAGO do site (e da IA do
+// WhatsApp) vira venda do cliente "Site" no sistema de vendas, sozinho —
+// substitui a caixinha manual "já dei entrada". Contrato no sistema de
+// vendas: docs/integracao-site-pedidos.md (POST /api/site/pedidos).
+// - Só pedidos criados a partir de INTEGRACAO_SISTEMA_VENDAS_DESDE e que
+//   ainda não tinham entrada manual (entrada_sistema), pra nunca lançar em
+//   dobro o que o dono já lançou à mão.
+// - Pedido de vendedor fica de fora (o vendedor lança do jeito dele).
+// - valor_liquido = total pago menos o frete cobrado do cliente (desconto
+//   já está dentro do total). Brinde vai com preço 0.
+// - Reenviar é seguro: o sistema não cria venda repetida pro mesmo
+//   pedido_id. Erro de rede/5xx tenta de novo (fila a cada 10 min, até 10
+//   vezes); erro 400 (dado inválido) para e avisa no Sentry.
+// - Sem a variável SITE_TOKEN no Railway, não faz nada.
+const INTEGRACAO_SISTEMA_VENDAS_DESDE = '2026-12-11 00:00:00-03';
+const SISTEMA_VENDAS_URL = process.env.SISTEMA_VENDAS_URL || 'https://sistema.cafesograos.com.br';
+
+async function enviarPedidoAoSistemaVendas(order) {
+  const token = process.env.SITE_TOKEN;
+  if (!token || !pool || !order) return;
+  if (order.status !== 'approved' || order.entrada_sistema || order.sistema_vendas_enviado_em) return;
+  if (!['site', 'whatsapp_ia'].includes(order.canal_venda)) return;
+  if (new Date(order.created_at) < new Date(INTEGRACAO_SISTEMA_VENDAS_DESDE)) return;
+
+  const valorLiquido = Math.round((Number(order.total) - Number(order.shipping_cost || 0)) * 100) / 100;
+  const itens = (Array.isArray(order.items) ? order.items : [])
+    .filter((i) => Number(i.quantity) > 0)
+    .map((i) => ({ nome: String(i.title || i.id || 'Produto'), quantidade: Number(i.quantity), preco_unitario: Number(i.unit_price) || 0 }));
+  const registrar = (status, sucesso) => pool.query(
+    `UPDATE orders SET sistema_vendas_status = $1, sistema_vendas_tentativas = COALESCE(sistema_vendas_tentativas, 0) + 1
+       ${sucesso ? ', sistema_vendas_enviado_em = now(), entrada_sistema = true' : ''}
+     WHERE id = $2`,
+    [String(status).slice(0, 300), order.id]
+  );
+  if (!(valorLiquido > 0) || itens.length === 0) {
+    await pool.query(`UPDATE orders SET sistema_vendas_status = $1, sistema_vendas_tentativas = 99 WHERE id = $2`,
+      ['erro: pedido sem valor ou sem itens, não enviado', order.id]);
+    return;
+  }
+  const corpo = {
+    pedido_id: String(order.id),
+    nome: String(order.customer_name || 'Cliente do site').trim(),
+    valor_liquido: valorLiquido,
+    itens,
+    data: new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  };
+  try {
+    const res = await fetch(`${SISTEMA_VENDAS_URL}/api/site/pedidos`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo),
+      signal: AbortSignal.timeout(20000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 201 || res.status === 200) {
+      const status = data.repetido ? 'repetido (já estava no sistema)' : (data.status || 'ok');
+      await registrar(status, true);
+      console.log(`Pedido #${order.id} enviado ao sistema de vendas: ${status}.`);
+    } else if (res.status === 400) {
+      await pool.query(`UPDATE orders SET sistema_vendas_status = $1, sistema_vendas_tentativas = 99 WHERE id = $2`,
+        [`erro: ${String(data.erro || 'dado inválido').slice(0, 250)}`, order.id]);
+      const msg = `[sistema-vendas] Pedido #${order.id} recusado (400): ${data.erro || ''}`;
+      console.error(msg);
+      Sentry.captureMessage(msg, { level: 'warning', extra: { corpo } });
+    } else {
+      await registrar(`falhou (HTTP ${res.status}), vai tentar de novo`, false);
+      console.error(`[sistema-vendas] Pedido #${order.id}: HTTP ${res.status}`, data);
+    }
+  } catch (err) {
+    await registrar(`falhou (${err.message}), vai tentar de novo`, false).catch(() => {});
+    console.error(`[sistema-vendas] Pedido #${order.id}: ${err.message}`);
+  }
+}
+
+async function processarFilaSistemaVendas() {
+  if (!process.env.SITE_TOKEN || !pool) return;
+  try {
+    const { rows } = await pool.query(
+      `SELECT * FROM orders
+       WHERE status = 'approved' AND canal_venda IN ('site', 'whatsapp_ia')
+         AND created_at >= $1 AND COALESCE(entrada_sistema, false) = false
+         AND sistema_vendas_enviado_em IS NULL AND COALESCE(sistema_vendas_tentativas, 0) < 10
+       ORDER BY id ASC LIMIT 5`,
+      [INTEGRACAO_SISTEMA_VENDAS_DESDE]
+    );
+    for (const order of rows) await enviarPedidoAoSistemaVendas(order);
+  } catch (err) {
+    console.error('Erro na fila do sistema de vendas:', err);
+  }
+}
+
 // Compara o que a InfinitePay confirma como pago (status.amount, em
 // centavos) com o total salvo do pedido (em reais) -- único lugar com essa
 // régua (compara com "amount", o valor que pedimos pra cobrar na criação do
@@ -5938,6 +6032,7 @@ initDb().catch((err) => {
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaReengajamentoWhatsApp, 60 * 60 * 1000);
     setInterval(processarCampanhaLembreteBrinde, 5 * 60 * 1000);
+    setInterval(processarFilaSistemaVendas, 10 * 60 * 1000);
     setInterval(processarFilaFollowUpInteresse, 60 * 60 * 1000);
     setInterval(processarFilaCobrancaPagamentoPendente, 60 * 60 * 1000);
     // A cada 10 min — só age mesmo dentro da hora das 8h, mas checa mais

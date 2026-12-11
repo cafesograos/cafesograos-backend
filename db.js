@@ -65,6 +65,12 @@ async function initDb() {
   // Marcação manual do admin: "já lancei esse pedido no meu sistema de
   // vendas/contabilidade" — independente do status de pagamento/rastreio.
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS entrada_sistema BOOLEAN DEFAULT false;`);
+  // 11/12/2026: aviso automático do pedido pago pro sistema de vendas
+  // (POST /api/site/pedidos) — quando deu certo, quantas tentativas e o que
+  // o sistema respondeu (Lançado / Pendente / repetido / erro).
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS sistema_vendas_enviado_em TIMESTAMPTZ;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS sistema_vendas_tentativas INTEGER DEFAULT 0;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS sistema_vendas_status TEXT;`);
   // Marca quando já mandamos o WhatsApp de pedir feedback (10 dias) e o de
   // lembrete de recompra (30 dias) desse pedido — pra fila nunca mandar duas
   // vezes pro mesmo pedido (ver server.js).
