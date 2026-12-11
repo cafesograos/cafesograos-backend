@@ -1149,7 +1149,10 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
 //   pedido_id. Erro de rede/5xx tenta de novo (fila a cada 10 min, até 10
 //   vezes); erro 400 (dado inválido) para e avisa no Sentry.
 // - Sem a variável SITE_TOKEN no Railway, não faz nada.
-const INTEGRACAO_SISTEMA_VENDAS_DESDE = '2026-12-11 00:00:00-03';
+// Movido de 11/12 00:00 pra 10/12 18:15 a pedido do dono, pra cobrir o
+// primeiro pedido de teste (Lucineia, 10/12 18:17) -- ver
+// cafesograos_integracao_site_pedidos.md.
+const INTEGRACAO_SISTEMA_VENDAS_DESDE = '2026-12-10 18:15:00-03';
 const SISTEMA_VENDAS_URL = process.env.SISTEMA_VENDAS_URL || 'https://sistema.cafesograos.com.br';
 
 async function enviarPedidoAoSistemaVendas(order) {
