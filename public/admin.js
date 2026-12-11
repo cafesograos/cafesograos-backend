@@ -31,13 +31,22 @@ document.addEventListener('submit', (e) => {
   const form = e.target;
   if (form.id !== 'formNovoPedido') return;
 
+  const desconto = Number(form.querySelector('#desconto')?.value) || 0;
   const qtds = form.querySelectorAll('input[type=number][data-preco]');
   let subtotal = 0;
   qtds.forEach((input) => {
-    subtotal += (parseInt(input.value, 10) || 0) * Number(input.dataset.preco);
+    const qty = parseInt(input.value, 10) || 0;
+    if (qty <= 0) return;
+    const idSufixo = input.id.replace(/^qtd_/, '');
+    const precoCustomTexto = (form.querySelector('#preco_' + idSufixo)?.value || '').trim();
+    if (precoCustomTexto !== '') {
+      // Preço customizado: igual ao server.js, não aplica o desconto em cima.
+      subtotal += qty * (Number(precoCustomTexto.replace(',', '.')) || 0);
+    } else {
+      const precoTabela = Number(input.dataset.preco);
+      subtotal += qty * (desconto > 0 ? precoTabela * (1 - desconto / 100) : precoTabela);
+    }
   });
-  const desconto = Number(form.querySelector('#desconto')?.value) || 0;
-  if (desconto > 0) subtotal = subtotal * (1 - desconto / 100);
 
   const valorFormatado = 'R$ ' + subtotal.toFixed(2).replace('.', ',');
   if (!confirm(`Confirma o pedido? Subtotal dos produtos (sem frete): ${valorFormatado}`)) {

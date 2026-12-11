@@ -2278,6 +2278,9 @@ function vendedorLayout({ title, ativo, body }) {
       .produto-linha label { font-size: 14px; font-weight: 600; }
       .produto-linha span { display: block; font-size: 12px; color: #8a6f5c; }
       .produto-linha input[type=number] { width: 64px; padding: 8px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; text-align: center; font-family: inherit; }
+      .produto-linha-inputs { display: flex; gap: 6px; align-items: center; }
+      .produto-linha-inputs .input-preco-custom { width: 84px; }
+      .hint { font-size: 12px; color: #8a6f5c; margin: -6px 0 12px; }
       .campo { margin-bottom: 10px; }
       .campo label { display: block; font-size: 12px; font-weight: 700; color: #5a4a3f; margin-bottom: 4px; }
       .campo input, .campo select { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; font-family: inherit; }
@@ -2354,7 +2357,10 @@ function novoPedidoForm({ erro } = {}) {
         <label for="qtd_${escapeHtml(p.id)}">${escapeHtml(p.nome)}</label>
         <span>${reais(p.preco)}</span>
       </div>
-      <input type="number" id="qtd_${escapeHtml(p.id)}" name="qtd_${escapeHtml(p.id)}" min="0" max="10" value="0" inputmode="numeric" data-preco="${p.preco}">
+      <div class="produto-linha-inputs">
+        <input type="number" id="qtd_${escapeHtml(p.id)}" name="qtd_${escapeHtml(p.id)}" min="0" max="10" value="0" inputmode="numeric" data-preco="${p.preco}">
+        <input type="number" id="preco_${escapeHtml(p.id)}" name="preco_${escapeHtml(p.id)}" class="input-preco-custom" min="0" max="${(p.preco * 10).toFixed(2)}" step="0.01" placeholder="${reais(p.preco)}" inputmode="decimal" title="Preço diferente pra esse item (deixe em branco pra usar o preço da tabela)">
+      </div>
     </div>
   `).join('');
 
@@ -2364,6 +2370,7 @@ function novoPedidoForm({ erro } = {}) {
     <form method="POST" action="/vendedor/novo-pedido" id="formNovoPedido">
       <section>
         <h2>Produtos</h2>
+        <p class="hint">O segundo campo é o preço, só preencha se vendeu diferente da tabela (ex.: cliente pagou mais caro que o anunciado). Em branco, usa o preço de tabela.</p>
         ${produtosHtml}
       </section>
 
@@ -2413,14 +2420,37 @@ app.get('/vendedor/novo-pedido', requireVendedor, (req, res) => {
 app.post('/vendedor/novo-pedido', requireVendedor, express.urlencoded({ extended: false }), asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
-  // Preço e peso sempre vêm do catálogo do servidor — nunca do que o
-  // formulário manda — mesma regra do checkout do site.
+  // Peso sempre vem do catálogo do servidor — nunca do que o formulário
+  // manda — mesma regra do checkout do site. Preço também vem do catálogo
+  // por padrão, mas o vendedor pode sobrescrever por item (cliente que
+  // comprou mais caro que o anunciado) digitando o valor exato no campo
+  // "preco_<id>"; o teto de 10x a tabela logo abaixo é o mesmo cuidado do
+  // "máximo 10 por produto" acima, contra erro de digitação (um zero a mais
+  // no preço vira cobrança de milhares sem ninguém perceber antes de mandar).
   const itensValidados = PRODUCTS
-    .map((p) => ({ produto: p, quantity: Math.min(10, Math.max(0, parseInt(req.body?.[`qtd_${p.id}`]) || 0)) }))
+    .map((p) => {
+      const quantity = Math.min(10, Math.max(0, parseInt(req.body?.[`qtd_${p.id}`]) || 0));
+      const precoCustomTexto = String(req.body?.[`preco_${p.id}`] ?? '').trim();
+      let precoCustom = null;
+      if (precoCustomTexto !== '') {
+        const valor = Number(precoCustomTexto.replace(',', '.'));
+        if (Number.isFinite(valor) && valor > 0) precoCustom = Number(valor.toFixed(2));
+      }
+      return { produto: p, quantity, precoCustom };
+    })
     .filter(({ quantity }) => quantity > 0);
 
   if (itensValidados.length === 0) {
     return res.status(400).send(novoPedidoForm({ erro: 'Escolha pelo menos um produto.' }));
+  }
+
+  const itemPrecoAbusivo = itensValidados.find(
+    ({ produto, precoCustom }) => precoCustom !== null && precoCustom > produto.preco * 10
+  );
+  if (itemPrecoAbusivo) {
+    return res.status(400).send(novoPedidoForm({
+      erro: `Preço de "${itemPrecoAbusivo.produto.nome}" muito acima da tabela (máximo ${reais(itemPrecoAbusivo.produto.preco * 10)}). Confira se não digitou errado.`
+    }));
   }
 
   const descontoPercent = Math.min(90, Math.max(0, parseInt(req.body?.desconto) || 0));
@@ -2459,13 +2489,20 @@ app.post('/vendedor/novo-pedido', requireVendedor, express.urlencoded({ extended
     return res.status(400).send(novoPedidoForm({ erro: 'CNPJ inválido.' }));
   }
 
-  const itensParaPedido = itensValidados.map(({ produto, quantity }) => ({
+  const itensParaPedido = itensValidados.map(({ produto, quantity, precoCustom }) => ({
     id: produto.id,
     title: produto.nome,
     quantity,
-    unit_price: descontoPercent > 0
-      ? Number((produto.preco * (1 - descontoPercent / 100)).toFixed(2))
-      : produto.preco
+    // Preço customizado já é o valor exato que o vendedor quer cobrar —
+    // não aplica o desconto percentual em cima dele (os dois campos servem
+    // pra situações opostas: desconto é pra vender mais barato, preço
+    // customizado é pra vender mais caro; misturar os dois confundiria
+    // mais do que ajudaria).
+    unit_price: precoCustom !== null
+      ? precoCustom
+      : (descontoPercent > 0
+        ? Number((produto.preco * (1 - descontoPercent / 100)).toFixed(2))
+        : produto.preco)
   }));
 
   const line_items = itensParaPedido.map((i) => ({ ...i, currency_id: 'BRL' }));
