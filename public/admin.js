@@ -8,16 +8,26 @@ document.addEventListener('change', (e) => {
   const form = checkbox.closest('form.pedido-entrada');
   if (!form) return;
 
+  // Manda o estado de DESTINO explícito (campo .valor-desejado), não mais
+  // "inverte o que tiver no banco" -- antes, se a resposta falhasse depois
+  // do servidor já ter processado o POST (rede caiu bem na volta), o
+  // form.submit() de reenvio abaixo mandava outro POST que invertia de novo,
+  // desfazendo a marcação sozinho sem avisar ninguém.
+  const desejado = form.querySelector('.valor-desejado');
+  if (desejado) desejado.value = checkbox.checked ? '1' : '0';
+  const estadoFinal = checkbox.checked;
+
   checkbox.disabled = true;
   const body = new URLSearchParams(new FormData(form));
   fetch(form.action, { method: 'POST', body })
     .then((res) => {
       if (!res.ok) throw new Error('status ' + res.status);
-      form.classList.toggle('marcada');
+      form.classList.toggle('marcada', estadoFinal);
     })
     .catch(() => {
       // Rede falhou — volta ao jeito antigo (recarrega a página) pra garantir
-      // que a marcação não se perca.
+      // que a marcação não se perca. Reenvia o mesmo estado de destino já
+      // travado acima, então é seguro reenviar quantas vezes precisar.
       form.submit();
     })
     .finally(() => { checkbox.disabled = false; });

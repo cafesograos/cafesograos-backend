@@ -21,7 +21,7 @@ const REMETENTE = {
   state_abbr: 'SP',
   country_id: 'BR',
   postal_code: ORIGEM_CEP,
-  phone: '16997916459',
+  phone: '16996285312',
   email: 'alberto.adm@cafesograos.com'
 };
 

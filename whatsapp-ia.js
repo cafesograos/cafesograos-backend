@@ -827,10 +827,11 @@ async function responderDono(texto, deps) {
     messages.push({ role: 'user', content: toolResults });
   }
   const textoResposta = limparFormatacaoWhatsApp(resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim());
-  // Mesma rede de segurança do atendimento normal: se repassou pro cliente
-  // mas não escreveu nada de volta pro dono, confirma mesmo assim — senão
-  // ele não saberia se a mensagem saiu de verdade.
-  const respostaFinal = textoResposta || (repassouNessaRodada ? '✅ Repassado pro cliente.' : textoResposta);
+  // Se o modelo só chamou uma ferramenta (ex.: "teve venda hoje?") e não
+  // escreveu nenhum texto de volta, textoResposta fica vazio e o dono não
+  // recebia resposta nenhuma, sem erro nenhum -- parecia que a IA tinha
+  // ficado muda. Sempre manda alguma coisa de volta.
+  const respostaFinal = textoResposta || (repassouNessaRodada ? '✅ Repassado pro cliente.' : '✅ Feito.');
   // Só guarda depois de dar tudo certo -- se a chamada falhar no meio, a
   // mensagem do dono não fica "pela metade" na memória.
   guardarNoHistoricoDono('user', texto);

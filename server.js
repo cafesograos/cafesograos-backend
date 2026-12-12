@@ -1182,7 +1182,11 @@ async function enviarPedidoAoSistemaVendas(order) {
     nome: String(order.customer_name || 'Cliente do site').trim(),
     valor_liquido: valorLiquido,
     itens,
-    data: new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+    // Dia da compra de verdade (order.created_at), nunca o momento do envio
+    // -- reenvio pela fila de retry pode cair depois da meia-noite pra um
+    // pedido aprovado tarde da noite, e "hoje" registraria a venda no dia
+    // errado no sistema de vendas.
+    data: new Date(order.created_at).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
   };
   try {
     const res = await fetch(`${SISTEMA_VENDAS_URL}/api/site/pedidos`, {
@@ -3455,6 +3459,7 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
       ${mostrarEntrada ? `
         <form method="POST" action="${urlBase}/${o.id}/entrada" class="pedido-entrada${o.entrada_sistema ? ' marcada' : ''}">
           <input type="hidden" name="status" value="${escapeHtml(filtro || 'todos')}">
+          <input type="hidden" class="valor-desejado" name="desejado" value="${o.entrada_sistema ? '1' : '0'}">
           <label>
             <input type="checkbox" ${o.entrada_sistema ? 'checked' : ''}>
             Já dei entrada no sistema de vendas
@@ -3840,16 +3845,20 @@ function handlerFreteEtiqueta(urlBase) {
 app.get('/admin/pedidos/:id/frete/etiqueta', requireAdmin, handlerFreteEtiqueta('/admin/pedidos'));
 app.get('/vendedor/pedidos/:id/frete/etiqueta', requireVendedor, handlerFreteEtiqueta('/vendedor/pedidos'));
 
-// Alterna a marcação "já dei entrada no sistema de vendas" — sem relação com
+// Marca/desmarca "já dei entrada no sistema de vendas" — sem relação com
 // o status de pagamento/rastreio do pedido. O João também usa isso (ele tem
 // o próprio sistema de vendas pra lançar os pedidos pagos), por isso aceita
 // tanto a sessão do admin quanto a do vendedor.
+// Valor explícito (req.body.desejado), não mais NOT/flip: um flip reagia a
+// reenvio de rede (ver admin.js) desfazendo a marcação sozinho se a resposta
+// do primeiro POST se perdesse depois do servidor já ter processado.
 function handlerEntrada(urlBase) {
   return asyncHandler(async (req, res) => {
     if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
-    await pool.query('UPDATE orders SET entrada_sistema = NOT COALESCE(entrada_sistema, false) WHERE id = $1', [req.params.id]);
-    logAdminAcao(req, 'entrada_alternada', `pedido #${req.params.id}`);
+    const desejado = req.body?.desejado === '1';
+    await pool.query('UPDATE orders SET entrada_sistema = $1 WHERE id = $2', [desejado, req.params.id]);
+    logAdminAcao(req, 'entrada_alternada', `pedido #${req.params.id} → ${desejado}`);
 
     res.redirect(voltarParaPedido(urlBase, req.body?.status, req.params.id));
   });
@@ -4164,6 +4173,7 @@ async function renderizarLeads(req, res, { urlBase, layout, mostrarLinkWhatsapp,
       `}
       ${somenteLeitura ? '' : `
       <form method="POST" action="${urlBase}/${l.id}/contato" class="pedido-entrada${l.contatado ? ' marcada' : ''}">
+        <input type="hidden" class="valor-desejado" name="desejado" value="${l.contatado ? '1' : '0'}">
         <label>
           <input type="checkbox" ${l.contatado ? 'checked' : ''}>
           Já entrei em contato
@@ -4186,22 +4196,25 @@ async function renderizarLeads(req, res, { urlBase, layout, mostrarLinkWhatsapp,
 app.get('/admin/leads', requireAdmin, asyncHandler((req, res) => renderizarLeads(req, res, { urlBase: '/admin/leads', layout: adminLayout, mostrarLinkWhatsapp: true })));
 app.get('/vendedor/contatos', requireVendedor, asyncHandler((req, res) => renderizarLeads(req, res, { urlBase: '/vendedor/contatos', layout: vendedorLayout, mostrarLinkWhatsapp: false })));
 
-// Alterna a marcação "já entrei em contato" de um lead — controle manual, só
+// Marca/desmarca "já entrei em contato" de um lead — controle manual, só
 // pra não se perder entre quem já foi chamado e quem falta.
+// Valor explícito (req.body.desejado), não mais NOT/flip — ver comentário
+// igual em handlerEntrada acima (reenvio de rede podia desfazer sozinho).
 function handlerLeadContato(urlBase) {
   return asyncHandler(async (req, res) => {
     if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
-    await pool.query('UPDATE leads SET contatado = NOT COALESCE(contatado, false) WHERE id = $1', [req.params.id]);
-    logAdminAcao(req, 'lead_contato_alternado', `lead #${req.params.id}`);
+    const desejado = req.body?.desejado === '1';
+    await pool.query('UPDATE leads SET contatado = $1 WHERE id = $2', [desejado, req.params.id]);
+    logAdminAcao(req, 'lead_contato_alternado', `lead #${req.params.id} → ${desejado}`);
 
     // Âncora pro próprio card — mesma correção do checkbox de pedidos, pra
     // não voltar pro topo da lista toda vez que marcar um contato.
     res.redirect(`${urlBase}#lead-${req.params.id}`);
   });
 }
-app.post('/admin/leads/:id/contato', requireAdmin, handlerLeadContato('/admin/leads'));
-app.post('/vendedor/contatos/:id/contato', requireVendedor, handlerLeadContato('/vendedor/contatos'));
+app.post('/admin/leads/:id/contato', requireAdmin, express.urlencoded({ extended: false }), handlerLeadContato('/admin/leads'));
+app.post('/vendedor/contatos/:id/contato', requireVendedor, express.urlencoded({ extended: false }), handlerLeadContato('/vendedor/contatos'));
 
 // Cupons de influenciador: criados manualmente aqui pelo dono, um código por
 // influenciador, pra saber quanto cada um vendeu (pedido com esse
@@ -4245,6 +4258,7 @@ app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
       <td><strong>${reais(comissao)}</strong></td>
       <td>
         <form method="POST" action="/admin/cupons/${c.id}/ativo" class="pedido-entrada${c.active ? ' marcada' : ''}">
+          <input type="hidden" class="valor-desejado" name="desejado" value="${c.active ? '1' : '0'}">
           <label><input type="checkbox" ${c.active ? 'checked' : ''}> Ativo</label>
         </form>
       </td>
@@ -4331,10 +4345,14 @@ app.post('/admin/cupons', requireAdmin, express.urlencoded({ extended: false }),
 // usaram esse cupom precisa continuar aparecendo certo no painel e na soma
 // de comissão). Desativado só impede uso NOVO no checkout (ver
 // /api/create-preference).
-app.post('/admin/cupons/:id/ativo', requireAdmin, asyncHandler(async (req, res) => {
+// Valor explícito (req.body.desejado), não mais NOT/flip — um reenvio de
+// rede (ver admin.js) podia reativar sozinho um cupom que o dono tinha
+// acabado de desativar por abuso, sem nenhum aviso.
+app.post('/admin/cupons/:id/ativo', requireAdmin, express.urlencoded({ extended: false }), asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
 
-  await pool.query('UPDATE influencer_coupons SET active = NOT active WHERE id = $1', [req.params.id]);
+  const desejado = req.body?.desejado === '1';
+  await pool.query('UPDATE influencer_coupons SET active = $1 WHERE id = $2', [desejado, req.params.id]);
   logAdminAcao(req, 'cupom_ativo_alternado', `cupom #${req.params.id}`);
   res.redirect(`/admin/cupons#cupom-${req.params.id}`);
 }));
