@@ -330,7 +330,10 @@ async function processarAudioRecebido(telefone, mediaId) {
       enfileirarMensagemRecebida(telefone, '[o cliente mandou um áudio, mas não deu pra entender nenhuma fala nele]', telefone);
       return;
     }
-    console.log(`[whatsapp-oficial] áudio de ${telefone} transcrito: "${texto}"`);
+    // Não loga o texto transcrito inteiro -- é fala de verdade do cliente, às
+    // vezes com CPF/endereço ditado por voz; só o tamanho já basta pra saber
+    // que a transcrição funcionou.
+    console.log(`[whatsapp-oficial] áudio de ${telefone} transcrito (${texto.length} caracteres).`);
     enfileirarMensagemRecebida(telefone, texto, telefone);
   } catch (err) {
     // 03/12/2026: mesmo padrão da foto que falha (enfileirarAposFalhaDeImagem)

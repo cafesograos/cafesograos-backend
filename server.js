@@ -980,7 +980,7 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       },
       orderNsu,
       redirectUrl: `${SITE_URL}/sucesso.html`,
-      webhookUrl: `${req.protocol}://${req.get('host')}/webhook-infinitepay`
+      webhookUrl: `${BACKEND_URL}/webhook-infinitepay`
     });
 
     res.json({ init_point: initPoint });
@@ -2563,7 +2563,7 @@ app.post('/vendedor/novo-pedido', requireVendedor, express.urlencoded({ extended
       },
       orderNsu,
       redirectUrl: `${SITE_URL}/sucesso.html`,
-      webhookUrl: `${req.protocol}://${req.get('host')}/webhook-infinitepay`
+      webhookUrl: `${BACKEND_URL}/webhook-infinitepay`
     });
   } catch (err) {
     console.error('Erro ao criar link de pagamento (vendedor):', err);
