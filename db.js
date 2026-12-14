@@ -220,6 +220,19 @@ async function initDb() {
   // pedido antigo a MESMA janela de 1h que um 'rejected' novo ganha, nunca
   // libera o cupom antes da hora.
   await pool.query(`UPDATE orders SET rejected_at = now() WHERE status = 'rejected' AND rejected_at IS NULL;`);
+  // API de Conversões da Meta (docs/instrucoes-site-checkout-e-capi.md):
+  // dados do navegador no momento da compra (só o checkout do site manda --
+  // pedido do vendedor e da IA do WhatsApp ficam sem isso, não tem como vir
+  // de um navegador) pra mandar o Purchase pelo servidor também, e saber de
+  // qual campanha cada pedido veio.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS fbp TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS fbc TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_ip TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_user_agent TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_source TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_medium TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_campaign TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_content TEXT;`);
 
   // Contatos captados pelo formulário "deixe seu e-mail/WhatsApp" — gente que
   // visitou o site mas ainda não comprou. E-mail normalizado (minúsculo, sem

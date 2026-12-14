@@ -682,6 +682,21 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     if (!cliente.nome || !cliente.email || !entrega.cep) {
       return res.status(400).json({ error: 'Dados de entrega incompletos.' });
     }
+    // API de Conversões da Meta (docs/instrucoes-site-checkout-e-capi.md):
+    // fbp/fbc e UTM vêm do navegador (finalizarCheckout em js/main.js, que lê
+    // os cookies e o localStorage da primeira visita) -- IP e user-agent
+    // sempre do próprio request, nunca do que o cliente mandar no corpo, são
+    // os únicos dois aqui que não fazem sentido vir do lado do cliente.
+    const rastreioMeta = {
+      fbp: String(req.body?.fbp || '').trim().slice(0, 200) || null,
+      fbc: String(req.body?.fbc || '').trim().slice(0, 200) || null,
+      utmSource: String(req.body?.utm?.source || '').trim().slice(0, 100) || null,
+      utmMedium: String(req.body?.utm?.medium || '').trim().slice(0, 100) || null,
+      utmCampaign: String(req.body?.utm?.campaign || '').trim().slice(0, 100) || null,
+      utmContent: String(req.body?.utm?.content || '').trim().slice(0, 100) || null,
+      ip: req.ip || null,
+      userAgent: String(req.get('user-agent') || '').slice(0, 300) || null
+    };
     // Retirada no endereço da loja (opção extra pra Araraquara, pedido do
     // dono em 26/11/2026 — a entrega por transportadora continua normal, no
     // próximo dia útil; isso só dá a quem prefere buscar o pedido um jeito de
@@ -960,11 +975,19 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
         descontoPercent || null,
         freteCalculado.origem,
         influencerCoupom ? influencerCoupom.id : null,
-        influencerCoupom ? influencerCoupom.code : null
+        influencerCoupom ? influencerCoupom.code : null,
+        rastreioMeta.fbp,
+        rastreioMeta.fbc,
+        rastreioMeta.ip,
+        rastreioMeta.userAgent,
+        rastreioMeta.utmSource,
+        rastreioMeta.utmMedium,
+        rastreioMeta.utmCampaign,
+        rastreioMeta.utmContent
       ];
       const sqlInsert = `INSERT INTO orders
-          (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, customer_cnpj, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, shipping_origem, influencer_coupon_id, influencer_coupon_code)
-         VALUES ($1,'pending',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`;
+          (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, customer_cnpj, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, shipping_origem, influencer_coupon_id, influencer_coupon_code, fbp, fbc, customer_ip, customer_user_agent, utm_source, utm_medium, utm_campaign, utm_content)
+         VALUES ($1,'pending',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`;
       await pool.query(sqlInsert, valoresInsert(freeGift));
     }
 
@@ -1087,6 +1110,15 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
     // Aviso pro sistema de vendas (ver enviarPedidoAoSistemaVendas) — nunca
     // derruba a aprovação; se falhar, a fila de 10 em 10 min tenta de novo.
     await enviarPedidoAoSistemaVendas(order).catch((err) => console.error('[sistema-vendas]', err.message));
+    // Aviso de compra pra Meta pelo servidor (ver enviarPurchaseParaMeta) --
+    // mesmo padrão de cima, nunca derruba a aprovação nem reenvia sozinho
+    // (diferente do sistema de vendas, não tem fila de retry aqui: se falhar,
+    // essa compra específica só fica sem o aviso do servidor, mas o pixel do
+    // navegador, quando existir, continua funcionando normal).
+    await enviarPurchaseParaMeta(order).catch((err) => {
+      console.error('[meta-capi]', err.message);
+      Sentry.captureException(err, { extra: { orderId: order.id, etapa: 'meta_capi_purchase' } });
+    });
     try {
       await enviarEmailNovoPedido(order);
     } catch (err) {
@@ -1230,6 +1262,108 @@ async function processarFilaSistemaVendas() {
     for (const order of rows) await enviarPedidoAoSistemaVendas(order);
   } catch (err) {
     console.error('Erro na fila do sistema de vendas:', err);
+  }
+}
+
+// API de Conversões da Meta (Tarefa 2, docs/instrucoes-site-checkout-e-capi.md).
+// Mesmo pixel já usado no navegador (fbq('init', ...) em todas as páginas).
+const META_PIXEL_ID = '1812177366630929';
+const META_GRAPH_VERSION = 'v21.0';
+
+function hashSha256(valor) {
+  return crypto.createHash('sha256').update(valor).digest('hex');
+}
+// Tira acento ("joão" -> "joao") -- mesma ideia de normalizarBusca (js/main.js
+// no front), só que aqui pra bater com a normalização que a Meta espera em
+// em/fn/ln/ct/st antes do hash (minúsculo, sem espaço, sem acento).
+function semAcento(valor) {
+  return String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+// Monta o user_data no formato que a API de Conversões espera: em, ph, fn,
+// ln, ct, st, zp e country sempre normalizados e com hash SHA-256 (nunca em
+// texto puro); fbp, fbc, client_ip_address e client_user_agent vão sem hash
+// (não são dado pessoal por si só, e a Meta usa pra casar com o evento do
+// pixel). CPF nunca entra aqui -- não faz parte do que a Meta pede.
+function montarUserDataMeta(order) {
+  const email = String(order.customer_email || '').trim().toLowerCase();
+  const telefoneE164 = telefoneParaE164(order.customer_phone);
+  const telefoneDigitos = telefoneE164 ? telefoneE164.slice(1) : null; // tira o "+", só dígitos com DDI
+  const nomeLimpo = semAcento(String(order.customer_name || '')).trim().toLowerCase().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ').trim();
+  const partesNome = nomeLimpo ? nomeLimpo.split(' ') : [];
+  const primeiroNome = partesNome[0] || '';
+  const ultimoNome = partesNome.slice(1).join('') || '';
+  const cidade = semAcento(String(order.city || '')).toLowerCase().replace(/[^a-z]/g, '');
+  const estado = semAcento(String(order.state || '')).toLowerCase().replace(/[^a-z]/g, '');
+  const cep = String(order.cep || '').replace(/\D/g, '');
+
+  const userData = { country: [hashSha256('br')] };
+  if (email) userData.em = [hashSha256(email)];
+  if (telefoneDigitos) userData.ph = [hashSha256(telefoneDigitos)];
+  if (primeiroNome) userData.fn = [hashSha256(primeiroNome)];
+  if (ultimoNome) userData.ln = [hashSha256(ultimoNome)];
+  if (cidade) userData.ct = [hashSha256(cidade)];
+  if (estado) userData.st = [hashSha256(estado)];
+  if (cep) userData.zp = [hashSha256(cep)];
+  if (order.fbp) userData.fbp = order.fbp;
+  if (order.fbc) userData.fbc = order.fbc;
+  if (order.customer_ip) userData.client_ip_address = order.customer_ip;
+  if (order.customer_user_agent) userData.client_user_agent = order.customer_user_agent;
+  return userData;
+}
+
+// Manda o Purchase pra Meta pelo servidor, além do pixel no navegador
+// (sucesso.html) -- cobre quem fecha a aba antes de sucesso.html carregar,
+// iPhone com bloqueio de rastreio, ou bloqueador de anúncio. event_id IGUAL
+// ao eventID que o pixel manda (String(order.id)) -- é assim que a Meta
+// reconhece que os dois avisos são da MESMA compra e não conta em dobro.
+// Chamado de atualizarStatusPedido pra todo pedido aprovado, mas só manda de
+// verdade pedido do site (ver canal_venda logo abaixo).
+async function enviarPurchaseParaMeta(order) {
+  if (!process.env.META_CAPI_TOKEN) {
+    console.log(`[meta-capi] META_CAPI_TOKEN não configurado, pulando envio do pedido #${order.id}.`);
+    return;
+  }
+  // Só pedido do SITE -- vendedor ('vendedor') e IA do WhatsApp
+  // ('whatsapp_ia') não vêm de navegador, não têm fbp/fbc/UTM de verdade
+  // nenhum, e contar essas vendas como conversão do site distorceria o
+  // resultado dos anúncios (pareceria que o anúncio vendeu o que na
+  // verdade um vendedor ou o WhatsApp fechou por fora).
+  if (order.canal_venda !== 'site') return;
+  const items = Array.isArray(order.items) ? order.items : [];
+  const corpo = {
+    data: [{
+      event_name: 'Purchase',
+      event_time: Math.floor(Date.now() / 1000),
+      event_id: String(order.id),
+      action_source: 'website',
+      event_source_url: `${SITE_URL}/sucesso.html`,
+      user_data: montarUserDataMeta(order),
+      custom_data: {
+        currency: 'BRL',
+        value: Number(order.total),
+        content_ids: items.map((i) => i.id).filter(Boolean),
+        content_type: 'product',
+        num_items: items.reduce((soma, i) => soma + (Number(i.quantity) || 0), 0)
+      }
+    }]
+  };
+  // Só enquanto testa (ver instruções) -- variável deve ser apagada depois.
+  if (process.env.META_CAPI_TEST_CODE) corpo.test_event_code = process.env.META_CAPI_TEST_CODE;
+
+  // Limite curto de propósito -- isso roda no meio de atualizarStatusPedido,
+  // antes do e-mail e do aviso pro sistema de vendas; se a Meta demorar pra
+  // responder, não pode atrasar essas outras duas coisas (o .catch de quem
+  // chama cobre tanto timeout quanto qualquer outro erro).
+  const res = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${META_PIXEL_ID}/events?access_token=${process.env.META_CAPI_TOKEN}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo),
+    signal: AbortSignal.timeout(5000)
+  });
+  if (!res.ok) {
+    const textoErro = await res.text().catch(() => '');
+    throw new Error(`Meta CAPI respondeu ${res.status}: ${textoErro}`);
   }
 }
 
