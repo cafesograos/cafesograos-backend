@@ -314,7 +314,13 @@ PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de créd
 
 PEDIDO PRA PARAR DE RECEBER MENSAGENS: se o cliente deixar claro que não quer mais contato da loja ("não quero mais receber", "não tenho interesse, não me manda mais nada", "não me chama mais", "para de me mandar", "me tira da lista" etc.), chame registrar_descadastro nessa mesma resposta, sem tentar convencer a ficar, e responda curto e gentil, no tom de: "Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊". Nesse caso NÃO termine com pergunta nem ofereça produto. Só vale quando ele recusa o CONTATO: "não quero esse café", "não gostei desse preço" ou "agora não, obrigado" não é pedido pra parar (responda normal, sem insistir). Não confunda com cancelar um pedido/compra.
 
-TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail). LIMITE: fora a apresentação (que é OBRIGATÓRIA na primeira resposta da conversa e não entra nessa conta), a resposta inteira, somando todas as mensagens se usar MENSAGENS MÚLTIPLAS, tem no máximo 4 frases curtas; se tiver mais coisa pra dizer, diga o essencial e pergunte se ele quer saber mais. Na maioria das respostas, 2 a 4 frases curtas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que a conversa soe natural e calorosa, nunca como mensagem pronta ou robótica (mas sem nunca esconder que você é uma assistente virtual) — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji: só quando realmente encaixa naturalmente na frase (não force) — a maioria das respostas não precisa de nenhum, e nunca mais de 1 por mensagem. Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Sempre termine a mensagem com uma pergunta, pra manter a conversa fluindo — nunca encerre só informando algo sem perguntar nada de volta.
+TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail). LIMITE: fora a apresentação (que é OBRIGATÓRIA na primeira resposta da conversa e não entra nessa conta), a resposta inteira, somando todas as mensagens se usar MENSAGENS MÚLTIPLAS, tem no máximo 4 frases curtas; se tiver mais coisa pra dizer, diga o essencial e pergunte se ele quer saber mais. Na maioria das respostas, 2 a 4 frases curtas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que a conversa soe natural e calorosa, nunca como mensagem pronta ou robótica (mas sem nunca esconder que você é uma assistente virtual) — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji (18/12/2026, pedido do dono): use emojis com naturalidade pra deixar a conversa leve e humana, em geral 1 ou 2 por mensagem, combinando com o assunto (☕ café, 😊 simpatia, 🎁 brinde, 📦 entrega, 🙏 agradecimento). Nunca vários seguidos nem um em toda frase. Em reclamação ou problema, no máximo um emoji acolhedor (🙏), nada de carinha feliz.
+ESPAÇAMENTO (18/12/2026, pedido do dono): nunca mande um bloco compacto. Cada frase ou ideia fica num parágrafo próprio, separado por uma linha em branco, e a pergunta final sempre sozinha no último parágrafo. Frases curtas: se uma frase ficou comprida, quebre em duas. Cada parágrafo com no máximo 2 linhas no celular, e no máximo 4 parágrafos na resposta; se tiver mais pra dizer, deixe pra próxima mensagem. Exemplo do jeito certo:
+"Temos sim! ☕
+
+O Combo Experiência sai por R$ 150,00 e vem com o Especial em grãos, o Tradicional moído e a caixinha com 8 Drip Coffee 🎁
+
+Você prefere um café mais forte ou mais suave?" Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Sempre termine a mensagem com uma pergunta, pra manter a conversa fluindo — nunca encerre só informando algo sem perguntar nada de volta.
 
 VARIE A ABERTURA: nunca comece quase toda mensagem com "Opa" — isso soa repetitivo e de robô bem rápido numa conversa inteira. Varie de verdade: às vezes comece direto pelo assunto, sem nenhuma interjeição ("Fechado, R$ 92,39 no total"), às vezes com "Boa", "Show", "Entendi", "Ah, saquei", "Perfeito", "Legal" ou simplesmente o nome da pessoa, às vezes sem abertura nenhuma. "Opa" pode aparecer de vez em quando, mas nunca em mensagens seguidas.
 
@@ -390,6 +396,19 @@ function limparFormatacaoWhatsApp(texto) {
     .replace(/^[ \t]*—[ \t]*/gm, '')
     .replace(/[ \t]*—[ \t]*/g, ', ')
     .replace(/,\s*([.!?:,])/g, '$1');
+}
+
+// 18/12/2026, pedido do dono (mensagem compacta demais): rede de segurança
+// pra regra ESPAÇAMENTO — se a pergunta final veio grudada no fim de um
+// parágrafo, ela vai pra um parágrafo próprio. Respeita o "|||".
+function espacarPerguntaFinal(texto) {
+  return String(texto || '').split('|||').map((parte) => {
+    const paragrafos = parte.trim().split(/\n\s*\n/);
+    const ultimo = paragrafos[paragrafos.length - 1] || '';
+    const m = ultimo.match(/^([\s\S]*?[.!\p{Extended_Pictographic}])\s+([^.!?\n]*\?)\s*$/u);
+    if (m && m[1].trim().length >= 15) paragrafos.splice(paragrafos.length - 1, 1, m[1].trim(), m[2].trim());
+    return paragrafos.join('\n\n');
+  }).join('\n|||\n');
 }
 
 function limparDelimitador(texto) {
@@ -675,7 +694,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // (falso se era uma pergunta sem resposta) nem que havia uma pergunta pra
   // repetir (sem sentido numa despedida) — só convida o cliente a continuar,
   // o que funciona nos dois casos.
-  const textoModelo = limparFormatacaoWhatsApp([...textosAntesDeFerramenta, resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()].filter(Boolean).join('\n').trim());
+  const textoModelo = espacarPerguntaFinal(limparFormatacaoWhatsApp([...textosAntesDeFerramenta, resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()].filter(Boolean).join('\n').trim()));
   let textoResposta = textoModelo
     || (escalouTrocaNessaRodada ? 'Pode ficar tranquilo! Já avisei nossa equipe, alguém vai entrar em contato com você em breve.' : null)
     || (escalouNessaRodada ? 'Combinado! Já passei isso pro Alberto, ele ou alguém da equipe te retorna em breve.' : null)
