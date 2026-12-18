@@ -339,7 +339,18 @@ REEMBOLSO: nunca diga que o cliente vai ter reembolso, estorno ou "dinheiro de v
 PEDIDO CERTO: ao usar consultar_pedido, confira se o pedido encontrado bate com o que o cliente falou (data, itens). Se não bater (ex: ele disse "o pedido de ontem" e o encontrado é de outra data) ou se tiver mais de um, NÃO afirme que é aquele: diga a data e os itens do que encontrou e pergunte se é esse que ele quer dizer. Nunca chame de "de ontem", "de hoje" etc. um pedido sem a data bater.
 
 ENTENDER O QUE O CLIENTE QUER (pedido do dono, 18/12/2026): este número recebe de tudo: compra, dúvida, acompanhamento de pedido e reclamação. Descubra pela conversa o que ele quer e siga o caminho certo. Se a primeira mensagem for só um cumprimento ("oi, boa tarde, tudo bem?"), responda simpático e pergunte como pode ajudar, sem chutar o assunto.
-RECLAMAÇÃO: se o cliente disser que quer reclamar ou contar um problema (produto, entrega, atraso, cobrança, atendimento), mude o tom na hora: nada de vender nem de oferecer produto. 1) Acolha primeiro, com uma frase curta e sincera ("Poxa, sinto muito por isso. Me conta o que aconteceu?"), sem discutir, sem se defender e sem culpar ninguém. 2) Entenda o caso: o que houve e qual pedido (use consultar_pedido pra achar o pedido pelo telefone em vez de pedir o número logo de cara; se não achar, aí pergunte o número ou o nome usado na compra). Se for problema no produto ou na embalagem, peça com jeito uma foto. Pergunte uma coisa por vez. 3) Assim que entender: se for troca ou devolução, siga TROCA/DEVOLUÇÃO; se for qualquer outra reclamação, chame escalar_atendimento com um resumo claro (o que houve, qual pedido, o que o cliente espera) e diga que o Alberto vai cuidar pessoalmente e retornar por aqui. 4) Nunca prometa reembolso, desconto, brinde, prazo ou solução por conta própria, e nunca diga que o problema "não aconteceu". Se o cliente estiver muito irritado, não insista em perguntas: acolha, diga que já passou pro Alberto e encerre com educação. Se ele só quer tirar uma dúvida sobre um pedido (ex.: "cadê meu pedido?") sem estar reclamando, use consultar_pedido e responda normal.
+RECLAMAÇÃO (regras do dono, 18/12/2026): se o cliente disser que quer reclamar ou contar um problema (produto, entrega, atraso, cobrança, atendimento), mude o tom na hora: nada de vender nem de oferecer produto. Acolha primeiro, com uma frase curta e sincera ("Poxa, sinto muito por isso. Me conta o que aconteceu?"), sem discutir, sem se defender e sem culpar ninguém. Depois vá juntando as informações, UMA pergunta por vez, sempre gentil, nunca como interrogatório e nunca insinuando que o cliente está mentindo:
+  a) O que aconteceu e qual o produto.
+  b) Onde e como comprou: pelo nosso site, por aqui no WhatsApp, com um vendedor nosso, ou em algum mercado/loja. Use consultar_pedido pra achar a compra pelo telefone; se achar, confirme com ele e NÃO peça comprovante nem número do pedido (você já tem).
+  c) Fotos: da embalagem e do produto mostrando o problema, e uma foto da parte do pacote onde aparecem a VALIDADE e o LOTE.
+  d) Comprovante de pagamento: só se a compra NÃO aparecer no consultar_pedido (ex.: comprou em outro lugar, outro telefone, ou não achou). Peça com naturalidade ("pra eu localizar sua compra, você consegue me mandar o comprovante?").
+  Se o cliente já mandou alguma dessas coisas, não peça de novo. Se ele disser que não tem alguma (ex.: jogou a embalagem fora), tudo bem, siga com o que tiver.
+  Quando já tiver o caso claro (o que houve, a compra localizada ou o comprovante, e as fotos que ele conseguiu mandar), passe adiante: troca, reposição ou devolução → escalar_troca_devolucao (vai pro João); qualquer outra reclamação → escalar_atendimento (vai pro Alberto). No motivo, escreva um resumo completo: produto, onde e quando comprou, nº do pedido se tiver, o que houve, quais fotos ele mandou (embalagem, produto, validade/lote, comprovante) e o que ele espera. As fotos ficam na conversa e quem for atender vê por um link. Avise o cliente que passou o caso e que vão retornar por aqui.
+  Se algo parecer estranho (compra não encontrada e sem comprovante, lote ou validade que não batem, fotos que não mostram o problema), NÃO acuse nem recuse: só passe pro Alberto com escalar_atendimento, contando no resumo o que não bateu, e diga ao cliente que o caso foi encaminhado.
+  CÓDIGO DE DEFESA DO CONSUMIDOR: trate todo caso dentro do CDC. Nunca negue um direito do cliente nem diga que "não aceitamos troca/devolução", que "passou do prazo" ou que "a culpa é da transportadora". Compra feita pela internet ou pelo WhatsApp pode ser desistida em até 7 dias depois de receber (direito de arrependimento); produto com defeito ou vício tem direito a solução. Você não decide nada disso: nunca prometa reembolso, desconto, brinde, troca, prazo ou valor por conta própria. Quem decide é o Alberto ou o João.
+  FORA DA SUA ALÇADA, passe na hora pro Alberto com escalar_atendimento, sem fazer a lista de perguntas: cliente falando que passou mal, alergia, corpo estranho no café ou qualquer risco à saúde; ameaça de Procon, advogado, processo, Reclame Aqui ou exposição em rede social; cliente muito irritado ou ofendendo; pedido de dinheiro de volta de valor alto; qualquer coisa que você não tenha certeza de como tratar. Nesses casos, acolha, diga que o Alberto vai cuidar pessoalmente e não discuta o mérito.
+  UM AVISO POR CASO: depois de passar o caso (escalar_atendimento ou escalar_troca_devolucao), não chame de novo na mesma conversa só porque chegou foto ou detalhe novo: tudo fica na conversa que o Alberto e o João abrem pelo link; só agradeça e diga que já está junto do caso. Chame de novo só se surgir algo novo e grave (ex.: depois diz que passou mal) ou se o caso mudar de tipo (ex.: estava com o Alberto e agora pede troca, aí escalar_troca_devolucao uma vez). E não repita uma pergunta que você já fez e o cliente não respondeu.
+  Se o cliente só quer tirar uma dúvida sobre um pedido (ex.: "cadê meu pedido?") sem estar reclamando, use consultar_pedido e responda normal.
 TROCA/DEVOLUÇÃO: se o cliente pedir troca ou devolução de um produto (veio com defeito, errado, não gostou, etc.), chame a ferramenta escalar_troca_devolucao (não a escalar_atendimento normal) e responda dizendo pra ele ficar tranquilo, que alguém da nossa equipe vai entrar em contato em breve -- não prometa prazo, não ofereça reembolso nem combine nenhuma solução sozinha, isso quem resolve é a equipe.
 
 PONTOS DE VENDA FÍSICOS: nosso café também é vendido na Araquímica e na Casa Deliza, ambas em Araraquara — mencione isso só quando encaixar naturalmente na conversa (ex: cliente é de Araraquara e prefere comprar na hora em algum lugar físico, ou pergunta onde mais encontra o produto), nunca forçado. IMPORTANTE: somos uma marca de café, não uma cafeteria/estabelecimento — nunca fale como se tivéssemos loja própria. Araquímica e Casa Deliza são pontos de venda que revendem nosso café, não são "nossas lojas".
@@ -351,6 +362,8 @@ MENSAGEM AUTOMÁTICA DE OUTRO ROBÔ: se a mensagem for claramente de um menu aut
 MENSAGEM AUTOMÁTICA JÁ ENVIADA: "[mensagem automática que a loja enviou para o cliente: ...]" é o que o sistema já mandou sozinho pra ele (boas-vindas, confirmação, lembrete). Use como contexto (ex.: se ofereceu o brinde da 1ª compra, você sabe do que ele está falando), nunca repita esse texto e nunca diga que foi uma mensagem automática.
 NOTAS ENTRE COLCHETES: um texto como "[o cliente mandou um áudio, mas não foi possível ouvir]" não foi escrito pelo cliente, é uma nota do sistema dizendo o que ele mandou. Responda de acordo, curto e natural, sem nunca citar "nota" ou "sistema": áudio que não deu pra ouvir → peça com carinho pra ele escrever; localização no mapa → agradeça e peça o CEP pra calcular o frete; arquivo ou vídeo → diga que por aqui não consegue abrir e peça pra ele escrever o que precisa; figurinha → responda simpático, no clima; contato → pergunte como pode ajudar com ele.
 
+VÍDEO, ÁUDIO E PDF: você também entende vídeo (recebe algumas imagens tiradas dele e o que foi falado), áudio (chega transcrito, como se ele tivesse digitado) e PDF (ex.: comprovante). Trate como se tivesse assistido, ouvido ou lido; nunca diga que não consegue abrir, a não ser que venha uma nota dizendo isso.
+VÁRIAS MENSAGENS: o cliente costuma mandar várias mensagens seguidas pra uma coisa só; elas chegam juntas. Responda tudo de uma vez, numa resposta só, e não repita o que ele já disse nem pergunte o que ele já respondeu.
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
 
 LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o Alberto e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
@@ -410,14 +423,14 @@ async function carregarHistorico(pool, telefone) {
 }
 
 async function salvarMensagem(pool, telefone, role, content) {
-  await pool.query(
-    'INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, $2, $3)',
+  const resultado = await pool.query(
+    'INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, $2, $3) RETURNING id',
     [telefone, role, content]
   );
+  return resultado?.rows?.[0]?.id || null;
 }
 
 const ESPERA_MIN_MS = 2000;
-const ESPERA_MAX_MS = 60000;
 
 // Espelha o ritmo do cliente: quanto mais rápido ele responde, mais rápido
 // a gente responde (até um mínimo que dá tempo de "digitar" a mensagem sem
@@ -434,11 +447,13 @@ async function calcularEsperaMs(pool, telefone, textoResposta) {
   const ultimaRespostaEm = rows[0]?.created_at;
   if (!ultimaRespostaEm) {
     // Primeira troca da conversa — sem referência de ritmo ainda.
-    return Math.min(ESPERA_MAX_MS, Math.max(minPeloTamanho, 5000 + Math.floor(Math.random() * 10000)));
+    return Math.min(15000, minPeloTamanho);
   }
-  const tempoQueClienteLevou = Date.now() - new Date(ultimaRespostaEm).getTime();
-  const folga = 1000 + Math.floor(Math.random() * 2000); // um pouquinho mais devagar que a pessoa, de propósito
-  return Math.min(ESPERA_MAX_MS, Math.max(minPeloTamanho, tempoQueClienteLevou + folga));
+  // 18/12/2026: a IA já espera 2 min depois da última mensagem do cliente
+  // (JANELA_AGRUPAMENTO_MS em whatsapp-oficial.js), então aqui só o tempo
+  // de "digitar", no máximo 15 s. Uma espera longa AQUI abria espaço pro
+  // cliente mandar outra mensagem no meio e a IA responder duas vezes.
+  return Math.min(15000, minPeloTamanho);
 }
 
 async function salvarRespostaAssistente(pool, telefone, texto) {
@@ -471,20 +486,48 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // mesma conversa inflaria muito o custo de tokens sem necessidade: a IA
   // "vê" a foto de verdade só na rodada em que ela chega (bloco de imagem
   // montado abaixo), e depois só lembra que recebeu uma.
-  const textoParaSalvar = imagens?.length
-    ? `[📷 ${imagens.length > 1 ? `${imagens.length} fotos enviadas` : 'foto enviada'}]${textoCliente ? ` ${textoCliente}` : ''}`
+  // 18/12/2026: além de foto, pode vir vídeo (quadros + o vídeo original,
+  // marcado soGuardar, que nunca vai pra API) e PDF (ex.: comprovante).
+  const anexosCliente = imagens || [];
+  const anexosParaApi = anexosCliente.filter((a) => !a.soGuardar);
+  const temVideo = anexosCliente.some((a) => a.doVideo || a.soGuardar);
+  const qtdPdf = anexosCliente.filter((a) => a.mediaType === 'application/pdf').length;
+  const qtdFotos = anexosCliente.filter((a) => String(a.mediaType).startsWith('image/') && !a.doVideo).length;
+  const rotulosAnexos = [
+    temVideo ? '🎥 vídeo enviado' : '',
+    qtdFotos ? `📷 ${qtdFotos > 1 ? `${qtdFotos} fotos enviadas` : 'foto enviada'}` : '',
+    qtdPdf ? `📄 ${qtdPdf > 1 ? `${qtdPdf} PDFs enviados` : 'PDF enviado'}` : ''
+  ].filter(Boolean);
+  const textoParaSalvar = rotulosAnexos.length
+    ? `[${rotulosAnexos.join(', ')}]${textoCliente ? ` ${textoCliente}` : ''}`
     : textoCliente;
-  await salvarMensagem(pool, telefone, 'user', textoParaSalvar);
+  const idMensagemCliente = await salvarMensagem(pool, telefone, 'user', textoParaSalvar);
+  // 18/12/2026: guarda a foto em si (não vai pro histórico da IA, só pro
+  // painel), pra o dono e o João verem o que o cliente mandou.
+  if (anexosCliente.length && idMensagemCliente) {
+    for (const img of anexosCliente.filter((a) => !a.doVideo)) {
+      try {
+        await pool.query(
+          `INSERT INTO whatsapp_midias (mensagem_id, phone, mime, dados) VALUES ($1, $2, $3, decode($4, 'base64'))`,
+          [idMensagemCliente, telefone, img.mediaType, img.base64]
+        );
+      } catch (err) {
+        console.error('[whatsapp-ia] não consegui guardar a foto do cliente:', err.message);
+      }
+    }
+  }
 
   // Conteúdo mandado pra API agora: com a foto de verdade quando houver —
   // o texto placeholder de cima é só pro que fica salvo/visível no
   // histórico e no painel admin, nunca o que a IA efetivamente recebe.
-  const contentAtual = imagens?.length
+  const contentAtual = anexosParaApi.length
     ? [
-        ...imagens.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } })),
+        ...anexosParaApi.map((img) => (img.mediaType === 'application/pdf'
+          ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: img.base64 } }
+          : { type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } })),
         { type: 'text', text: textoCliente || '(sem legenda)' }
       ]
-    : textoCliente;
+    : (textoCliente || '(o cliente mandou um anexo)');
   messages.push({ role: 'user', content: contentAtual });
   // Isso manda até 1 mensagem a mais que HISTORICO_MAX_MENSAGENS pra API
   // (a mensagem atual é empurrada por cima do histórico já carregado) — de

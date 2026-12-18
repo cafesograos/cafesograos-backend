@@ -27,7 +27,15 @@ function definirHandlerMensagem(callback) {
 // vez de uma só. 6s não bastava — teste real mostrou 18s de intervalo entre
 // duas bolhas da mesma pessoa; 20s dá margem confortável sem fazer o
 // cliente esperar tempo absurdo pela primeira resposta.
-const JANELA_AGRUPAMENTO_MS = 20000;
+// 18/12/2026, pedido do dono: espera 2 min depois da ÚLTIMA mensagem do
+// cliente antes de responder (o tempo recomeça a cada mensagem nova) — o
+// cliente costuma mandar várias bolhas pra uma pergunta só, e responder no
+// meio fazia a IA repetir pergunta ou responder pela metade.
+const JANELA_AGRUPAMENTO_MS = 120000;
+// Dono e João (números internos) não são clientes: as respostas deles que a
+// IA repassa não podem ficar 2 min paradas — pra eles continua 20 s.
+const NUMEROS_INTERNOS = new Set(['5516997567559', '5516996285312']);
+const JANELA_AGRUPAMENTO_INTERNO_MS = 20000;
 const buffersMensagem = new Map(); // telefone -> { textos, imagens, jid, timer }
 
 // Serializa as rodadas do handler por telefone — sem isso, se a IA demorar
@@ -116,7 +124,7 @@ function enfileirarMensagemRecebida(telefone, texto, jidOriginal, imagemReservad
     executarEmFilaPorTelefone(telefone, () => handlerMensagem(telefone, textoCombinado, buffer.jid, buffer.imagens)).catch((err) => {
       console.error('[whatsapp-oficial] erro ao processar mensagem recebida:', err.message);
     });
-  }, JANELA_AGRUPAMENTO_MS);
+  }, NUMEROS_INTERNOS.has(String(telefone).replace(/\D/g, '')) ? JANELA_AGRUPAMENTO_INTERNO_MS : JANELA_AGRUPAMENTO_MS);
 }
 
 // O phone_number_id não muda depois que o número é registrado na conta, então
@@ -317,6 +325,86 @@ async function transcreverAudio(buffer, mimeType) {
   return (data.text || '').trim();
 }
 
+// 18/12/2026, pedido do dono: a IA precisa entender VÍDEO (ex.: cliente
+// mostrando o produto com problema numa reclamação). A API da Anthropic não
+// lê vídeo, então: tira até 4 quadros do vídeo (1 a cada 2 s) com o ffmpeg e
+// transcreve o áudio dele com o mesmo Whisper do áudio de voz. O vídeo
+// original fica guardado (soGuardar) pra conversa e o dossiê de reclamação.
+const TAMANHO_MAX_VIDEO_GUARDADO = 16 * 1024 * 1024;
+async function processarVideoRecebido(telefone, mediaId, legenda) {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { execFile } = require('child_process');
+  const rodar = (bin, args) => new Promise((resolve, reject) => {
+    execFile(bin, args, { timeout: 60000 }, (err) => (err ? reject(err) : resolve()));
+  });
+  let dir;
+  try {
+    let ffmpeg;
+    try { ffmpeg = require('ffmpeg-static'); } catch (_) { ffmpeg = null; }
+    if (!ffmpeg) throw new Error('ffmpeg indisponível');
+    const { buffer, mimeType } = await baixarMidiaWhatsApp(mediaId);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-'));
+    const entrada = path.join(dir, 'entrada');
+    fs.writeFileSync(entrada, buffer);
+    await rodar(ffmpeg, ['-y', '-i', entrada, '-vf', "fps=1/2,scale='min(1024,iw)':-2", '-frames:v', '4', '-q:v', '5', path.join(dir, 'quadro%d.jpg')]).catch(() => {});
+    let transcricao = '';
+    try {
+      await rodar(ffmpeg, ['-y', '-i', entrada, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', path.join(dir, 'audio.mp3')]);
+      transcricao = await transcreverAudio(fs.readFileSync(path.join(dir, 'audio.mp3')), 'audio/mpeg');
+    } catch (_) { /* vídeo sem áudio ou falha na transcrição: segue só com as imagens */ }
+    const quadros = fs.readdirSync(dir).filter((f) => /^quadro\d+\.jpg$/.test(f)).sort()
+      .map((f) => fs.readFileSync(path.join(dir, f))).filter((b) => b.length <= TAMANHO_MAX_IMAGEM_BYTES);
+    let usados = 0;
+    for (const q of quadros) {
+      if (!reservarVagaImagem(telefone, telefone)) break;
+      enfileirarMensagemRecebida(telefone, null, telefone, { base64: q.toString('base64'), mediaType: 'image/jpeg', doVideo: true });
+      usados++;
+    }
+    if (buffer.length <= TAMANHO_MAX_VIDEO_GUARDADO) {
+      enfileirarMensagemRecebida(telefone, null, telefone, { base64: buffer.toString('base64'), mediaType: String(mimeType || 'video/mp4').split(';')[0], soGuardar: true });
+    }
+    const nota = usados
+      ? `[o cliente mandou um vídeo; você está vendo ${usados} imagem(ns) tirada(s) dele${transcricao ? `, e o que foi falado no vídeo foi: "${transcricao}"` : ', sem fala'}]`
+      : `[o cliente mandou um vídeo, mas não deu pra tirar imagens dele${transcricao ? `; o que foi falado foi: "${transcricao}"` : ''}]`;
+    enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
+    console.log(`[whatsapp-oficial] vídeo de ${telefone}: ${usados} quadro(s), fala ${transcricao ? 'transcrita' : 'nenhuma'}.`);
+  } catch (err) {
+    console.error(`[whatsapp-oficial] falha ao processar vídeo de ${telefone}:`, err.message);
+    const nota = '[o cliente mandou um vídeo que você não consegue assistir por aqui]';
+    enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
+  } finally {
+    if (dir) { try { require('fs').rmSync(dir, { recursive: true, force: true }); } catch (_) {} }
+  }
+}
+
+// 18/12/2026: comprovante de pagamento e foto às vezes chegam como
+// "documento" (PDF ou imagem mandada como arquivo). PDF a Anthropic lê
+// direto; imagem segue o mesmo caminho da foto. Outros arquivos: nota.
+async function processarDocumentoRecebido(telefone, documento) {
+  const legenda = documento.caption;
+  const nomeArquivo = documento.filename ? ` (${documento.filename})` : '';
+  const notaFalha = `[o cliente mandou um arquivo${nomeArquivo} que você não consegue abrir por aqui]`;
+  const tipo = String(documento.mime_type || '').toLowerCase();
+  const ehPdf = tipo.startsWith('application/pdf');
+  const tipoImagem = normalizarTipoImagem(tipo);
+  if ((!ehPdf && !tipoImagem) || !reservarVagaImagem(telefone, telefone)) {
+    enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${notaFalha}` : notaFalha, telefone);
+    return;
+  }
+  try {
+    const { buffer } = await baixarMidiaWhatsApp(documento.id);
+    if (buffer.length > TAMANHO_MAX_IMAGEM_BYTES) throw new Error('arquivo grande demais');
+    const nota = ehPdf ? `[o cliente mandou um PDF${nomeArquivo}]` : '';
+    enfileirarMensagemRecebida(telefone, [legenda, nota].filter(Boolean).join('\n') || null, telefone,
+      { base64: buffer.toString('base64'), mediaType: ehPdf ? 'application/pdf' : tipoImagem });
+  } catch (err) {
+    console.error(`[whatsapp-oficial] falha ao processar documento de ${telefone}:`, err.message);
+    enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${notaFalha}` : notaFalha, telefone);
+  }
+}
+
 // Baixa + transcreve + repassa pro mesmo handler do texto — assim pro resto
 // do sistema (IA, histórico salvo) um áudio é indistinguível de uma
 // mensagem digitada.
@@ -492,6 +580,14 @@ function processarWebhookRecebido(body) {
         } else if (msg.type === 'image' && msg.image?.id) {
           processarImagemRecebida(telefone, msg.image.id, msg.image.caption).catch((err) => {
             console.error('[whatsapp-oficial] erro ao processar imagem recebida:', err.message);
+          });
+        } else if (msg.type === 'video' && msg.video?.id) {
+          processarVideoRecebido(telefone, msg.video.id, msg.video.caption).catch((err) => {
+            console.error('[whatsapp-oficial] erro ao processar vídeo recebido:', err.message);
+          });
+        } else if (msg.type === 'document' && msg.document?.id) {
+          processarDocumentoRecebido(telefone, msg.document).catch((err) => {
+            console.error('[whatsapp-oficial] erro ao processar documento recebido:', err.message);
           });
         } else if (msg.type === 'button' && msg.button?.text) {
           // Clique em botão de resposta rápida de template -- vale como texto.

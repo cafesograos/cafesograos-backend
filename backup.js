@@ -18,6 +18,25 @@ async function gerarBackupJson(pool) {
     const { rows } = await pool.query(`SELECT * FROM ${tabela}`);
     tabelas[tabela] = rows;
   }
+  // 18/12/2026, pedido do dono: toda reclamação precisa ter cópia das
+  // conversas e das fotos/vídeos, pra a loja se defender se houver processo.
+  // Entra no backup criptografado tudo de quem já teve caso passado pro
+  // Alberto (whatsapp_escalacoes) ou pro João (whatsapp_trocas_devolucoes).
+  try {
+    const casos = `SELECT telefone_cliente FROM whatsapp_escalacoes UNION SELECT telefone_cliente FROM whatsapp_trocas_devolucoes`;
+    const [esc, trocas, msgs, midias] = await Promise.all([
+      pool.query(`SELECT * FROM whatsapp_escalacoes ORDER BY id`),
+      pool.query(`SELECT * FROM whatsapp_trocas_devolucoes ORDER BY id`),
+      pool.query(`SELECT * FROM whatsapp_mensagens WHERE phone IN (${casos}) ORDER BY id`),
+      pool.query(`SELECT id, mensagem_id, phone, mime, encode(dados, 'base64') AS dados_base64, created_at FROM whatsapp_midias WHERE phone IN (${casos}) ORDER BY id`)
+    ]);
+    tabelas.whatsapp_escalacoes = esc.rows;
+    tabelas.whatsapp_trocas_devolucoes = trocas.rows;
+    tabelas.whatsapp_mensagens_reclamacoes = msgs.rows;
+    tabelas.whatsapp_midias_reclamacoes = midias.rows;
+  } catch (err) {
+    console.error('Backup: não consegui incluir as conversas de reclamação:', err.message);
+  }
   return { geradoEm: new Date().toISOString(), tabelas };
 }
 
@@ -57,7 +76,7 @@ async function enviarBackupPorEmail(pool) {
     const resultado = await enviarEmail({
       to: NOTIFY_EMAIL,
       subject: `Backup diário do banco — ${dataArquivo}`,
-      html: `<p>Backup automático do banco de dados (${TABELAS_BACKUP.join(', ')}), ${totalLinhas} linhas no total.</p><p>Anexo criptografado (AES-256-GCM) — a chave está só na variável <code>BACKUP_ENCRYPTION_KEY</code> do Railway, nunca neste e-mail. Pra abrir, use <code>decrypt-backup.js</code> no repositório do backend.</p>`,
+      html: `<p>Backup automático do banco de dados (${Object.keys(backup.tabelas).join(', ')}), ${totalLinhas} linhas no total. Inclui as conversas, fotos e vídeos de todas as reclamações do WhatsApp.</p><p>Anexo criptografado (AES-256-GCM) — a chave está só na variável <code>BACKUP_ENCRYPTION_KEY</code> do Railway, nunca neste e-mail. Pra abrir, use <code>decrypt-backup.js</code> no repositório do backend.</p>`,
       attachments: [{
         filename: `backup-cafesograos-${dataArquivo}.json.gz.enc`,
         content: conteudoCifrado.toString('base64')

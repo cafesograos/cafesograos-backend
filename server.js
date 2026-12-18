@@ -1831,6 +1831,8 @@ async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
 // seguidas) — aqui é onde isso vira bolhas separadas, pra refletir fielmente
 // o que o cliente realmente recebeu. Usada tanto no painel real de
 // conversas quanto na tela de teste, pra nunca divergir uma da outra.
+// m.midias (opcional): ids das fotos que o cliente mandou nessa mensagem;
+// prefixoMidia é de onde servir ('/admin' ou '/vendedor').
 function renderizarBolhasMensagem(m) {
   const partesBrutas = m.role === 'assistant' ? dividirEmPartes(m.content) : [m.content].filter(Boolean);
   const partes = partesBrutas.length > 0 ? partesBrutas : ['(mensagem vazia)'];
@@ -1841,6 +1843,7 @@ function renderizarBolhasMensagem(m) {
       ${ehTemplate ? '<div class="pedido-detalhe" style="font-size:11px;margin-bottom:2px;text-align:right;">📨 Mensagem automática</div>' : ''}
       <div class="pedido-card" style="background:${ehTemplate ? '#5c4033' : (daLoja ? '#211714' : '#fff')};color:${daLoja ? '#fff' : '#211714'};padding:10px 14px;">
         ${escapeHtml(parte).replace(/\n/g, '<br>')}
+        ${i === 0 && Array.isArray(m.midias) && m.midias.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${m.midias.map((md) => { const url = `${m.prefixoMidia || '/admin'}/whatsapp/midia/${Number(md.id)}`; const mime = String(md.mime || ''); return mime.startsWith('video/') ? `<video controls preload="metadata" src="${url}" style="max-width:240px;border-radius:8px;"></video>` : mime.startsWith('image/') ? `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="foto do cliente" style="max-width:220px;max-height:220px;border-radius:8px;display:block;"></a>` : `<a href="${url}" target="_blank" rel="noopener noreferrer">📄 abrir arquivo</a>`; }).join('')}</div>` : ''}
       </div>
       ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${daLoja ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
     </div>
@@ -5010,6 +5013,7 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
 
   const body = `
     <h1>Conversas da IA — WhatsApp</h1>
+    <p style="margin-bottom:12px;"><a href="/admin/whatsapp/reclamacoes">📁 Reclamações e casos (com dossiê)</a></p>
     <p class="pedido-detalhe" style="margin-bottom:14px;">${rows.length} conversa${rows.length === 1 ? '' : 's'}, mais recente primeiro. Mostra só as últimas 100.</p>
     ${rows.length === 0 ? '<p class="pedido-detalhe">Nenhuma conversa ainda.</p>' : rows.map((r) => {
       // Preview do snippet: tira o delimitador "|||" (ver dividirEmPartes em
@@ -5034,13 +5038,127 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
 
 // Histórico completo de uma conversa — texto corrido, cliente de um lado e
 // IA do outro, igual a tela de um app de chat normal.
+// Mensagens de uma conversa com as fotos que o cliente mandou em cada uma.
+async function carregarConversaComMidias(phone, prefixoMidia) {
+  const [{ rows: mensagens }, { rows: midias }] = await Promise.all([
+    pool.query(`SELECT id, role, content, created_at FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at ASC`, [phone]),
+    pool.query(`SELECT id, mensagem_id, mime FROM whatsapp_midias WHERE phone = $1 ORDER BY id`, [phone])
+  ]);
+  const porMensagem = new Map();
+  for (const md of midias) {
+    if (!porMensagem.has(md.mensagem_id)) porMensagem.set(md.mensagem_id, []);
+    porMensagem.get(md.mensagem_id).push({ id: md.id, mime: md.mime });
+  }
+  return mensagens.map((m) => ({ ...m, midias: porMensagem.get(m.id) || [], prefixoMidia }));
+}
+
+async function enviarMidiaWhatsApp(req, res) {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const { rows } = await pool.query(`SELECT mime, dados FROM whatsapp_midias WHERE id = $1`, [Number(req.params.id) || 0]);
+  if (!rows[0]?.dados) return res.status(404).send('Foto não encontrada.');
+  res.set('Content-Type', /^(image\/(jpeg|png|webp|gif)|video\/(mp4|3gpp|quicktime)|application\/pdf)$/.test(rows[0].mime || '') ? rows[0].mime : 'application/octet-stream');
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.send(rows[0].dados);
+}
+app.get('/admin/whatsapp/midia/:id', requireAdmin, asyncHandler(enviarMidiaWhatsApp));
+app.get('/vendedor/whatsapp/midia/:id', requireVendedor, asyncHandler(enviarMidiaWhatsApp));
+
+// 18/12/2026: o João (login de vendedor) abre a conversa pelo link do aviso
+// de troca/devolução, com as fotos — só a conversa, sem a lista de todas.
+app.get('/vendedor/whatsapp/conversas/:phone', requireVendedor, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).send('Telefone inválido.');
+  const mensagens = await carregarConversaComMidias(phone, '/vendedor');
+  const body = `
+    <h1>Conversa ${escapeHtml(phone)}</h1>
+    <p class="pedido-detalhe" style="margin-bottom:14px;"><a href="https://wa.me/${escapeHtml(phone)}" target="_blank" rel="noopener noreferrer">${escapeHtml(phone)} ↗</a> · ${mensagens.length} mensage${mensagens.length === 1 ? 'm' : 'ns'}</p>
+    <div style="display:flex;flex-direction:column;gap:10px;max-width:560px;">
+      ${mensagens.map(renderizarBolhasMensagem).join('')}
+    </div>
+  `;
+  res.send(vendedorLayout({ title: 'Conversa WhatsApp', ativo: '', body }));
+}));
+
+// 18/12/2026, pedido do dono: registro de toda reclamação pra defesa em
+// caso de processo. Lista os casos (passados pro Alberto ou pro João) e
+// gera um dossiê imprimível (salvar em PDF) com a conversa inteira, data e
+// hora de Brasília em cada mensagem, e as fotos/vídeos embutidos.
+app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const { rows } = await pool.query(`
+    SELECT telefone_cliente, tipo, motivo, created_at FROM (
+      SELECT telefone_cliente, 'Alberto' AS tipo, motivo, created_at FROM whatsapp_escalacoes
+      UNION ALL
+      SELECT telefone_cliente, 'João (troca/devolução)' AS tipo, motivo, created_at FROM whatsapp_trocas_devolucoes
+    ) c ORDER BY created_at DESC LIMIT 300`);
+  const fmt = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const body = `
+    <a href="/admin/whatsapp/conversas" style="display:inline-block;margin-bottom:14px;">← Conversas</a>
+    <h1>Reclamações e casos passados adiante</h1>
+    <p class="pedido-detalhe" style="margin-bottom:14px;">Tudo fica guardado (conversa, fotos e vídeos) e vai no backup diário criptografado. Abra o dossiê e use "Imprimir / salvar em PDF" pra ter uma cópia.</p>
+    ${rows.length === 0 ? '<p>Nenhum caso ainda.</p>' : rows.map((r) => {
+      const tel = String(r.telefone_cliente || '').replace(/\D/g, '');
+      return `<div class="card" style="margin-bottom:10px;padding:12px;">
+        <div class="pedido-detalhe">${escapeHtml(fmt(r.created_at))} · para ${escapeHtml(r.tipo)} · ${escapeHtml(tel)}</div>
+        <div style="margin:6px 0;">${escapeHtml(String(r.motivo || '').slice(0, 400))}</div>
+        <a href="/admin/whatsapp/conversas/${escapeHtml(tel)}">Conversa</a> · <a href="/admin/whatsapp/dossie/${escapeHtml(tel)}" target="_blank" rel="noopener noreferrer">Dossiê (PDF)</a>
+      </div>`;
+    }).join('')}
+  `;
+  res.send(adminLayout({ title: 'Reclamações', ativo: 'whatsapp', body }));
+}));
+
+app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).send('Telefone inválido.');
+  const [{ rows: mensagens }, { rows: midias }, { rows: casos }, { rows: leadRows }] = await Promise.all([
+    pool.query(`SELECT id, role, content, created_at FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at ASC, id ASC`, [phone]),
+    pool.query(`SELECT id, mensagem_id, mime, encode(dados, 'base64') AS b64 FROM whatsapp_midias WHERE phone = $1 ORDER BY id`, [phone]),
+    pool.query(`SELECT 'Alberto' AS para, motivo, created_at FROM whatsapp_escalacoes WHERE telefone_cliente = $1
+                UNION ALL SELECT 'João (troca/devolução)', motivo, created_at FROM whatsapp_trocas_devolucoes WHERE telefone_cliente = $1
+                ORDER BY created_at`, [phone]),
+    pool.query(`SELECT name FROM leads WHERE phone <> '' AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = RIGHT($1, 11) ORDER BY created_at DESC LIMIT 1`, [phone])
+  ]);
+  const fmt = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const porMensagem = new Map();
+  for (const md of midias) {
+    if (!porMensagem.has(md.mensagem_id)) porMensagem.set(md.mensagem_id, []);
+    porMensagem.get(md.mensagem_id).push(md);
+  }
+  const quem = { user: 'Cliente', assistant: 'Loja (atendimento)', template: 'Loja (mensagem automática)' };
+  const mostrarMidia = (md) => {
+    const mime = String(md.mime || '');
+    if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) return `<img src="data:${mime};base64,${md.b64}" style="max-width:320px;max-height:320px;margin:6px 6px 0 0;border:1px solid #ccc;">`;
+    if (mime.startsWith('video/')) return `<video controls src="data:${escapeHtml(mime)};base64,${md.b64}" style="max-width:320px;margin:6px 6px 0 0;"></video><div style="font-size:11px;">(vídeo — aparece na tela; no PDF impresso fica só o quadro)</div>`;
+    return `<div style="font-size:12px;">[arquivo ${escapeHtml(mime)} guardado no sistema]</div>`;
+  };
+  res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Dossiê ${escapeHtml(phone)}</title>
+    <style>body{font-family:Arial,sans-serif;max-width:800px;margin:20px auto;color:#222;font-size:14px}
+    .msg{border-bottom:1px solid #eee;padding:8px 0}.quem{font-weight:bold}.hora{color:#666;font-size:12px}
+    @media print{.naoimprime{display:none}}</style></head><body>
+    <button class="naoimprime" onclick="window.print()" style="padding:8px 14px;margin-bottom:12px;">Imprimir / salvar em PDF</button>
+    <h2>Café Só Grãos — registro de atendimento por WhatsApp</h2>
+    <p>Cliente: ${escapeHtml(leadRows[0]?.name || '(sem nome cadastrado)')} · Telefone: ${escapeHtml(phone)}<br>
+    Gerado em ${escapeHtml(fmt(new Date()))} (horário de Brasília) · ${mensagens.length} mensagens · ${midias.length} anexos</p>
+    <h3>Casos passados adiante</h3>
+    ${casos.length ? casos.map((c) => `<p><b>${escapeHtml(fmt(c.created_at))}</b> — para ${escapeHtml(c.para)}: ${escapeHtml(c.motivo || '')}</p>`).join('') : '<p>Nenhum.</p>'}
+    <h3>Conversa completa</h3>
+    ${mensagens.map((m) => `<div class="msg"><span class="quem">${escapeHtml(quem[m.role] || m.role)}</span> <span class="hora">${escapeHtml(fmt(m.created_at))}</span>
+      <div>${escapeHtml(m.content || '').replace(/\n/g, '<br>')}</div>
+      ${(porMensagem.get(m.id) || []).map(mostrarMidia).join('')}</div>`).join('')}
+    </body></html>`);
+}));
+
 app.get('/admin/whatsapp/conversas/:phone', requireAdmin, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
   const phone = String(req.params.phone || '').replace(/\D/g, '');
   if (!phone) return res.status(400).send('Telefone inválido.');
 
-  const [{ rows: mensagens }, { rows: leadRows }] = await Promise.all([
-    pool.query(`SELECT role, content, created_at FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at ASC`, [phone]),
+  const [mensagens, { rows: leadRows }] = await Promise.all([
+    carregarConversaComMidias(phone, '/admin'),
     pool.query(`SELECT name FROM leads WHERE phone <> '' AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = RIGHT($1, 11) ORDER BY created_at DESC LIMIT 1`, [phone])
   ]);
   const nomeLead = leadRows[0]?.name;
@@ -5778,6 +5896,15 @@ const JOAO_FINANCEIRO_WHATSAPP_NUMBER = '5516996285312';
 // abaixo), e a IA repassa a resposta dele pro cliente certo, sempre em nome
 // da loja. Por isso guarda a escalação numa fila em vez de só mandar o
 // aviso: precisa saber depois qual cliente estava esperando.
+// 18/12/2026: o aviso pro dono/João leva o link da conversa no painel,
+// onde estão o resumo completo e as fotos que o cliente mandou. Parâmetro
+// de template não aceita quebra de linha nem muitos espaços seguidos.
+function motivoComLinkConversa(motivo, telefoneCliente, prefixo) {
+  const texto = String(motivo || 'não especificado').replace(/\s+/g, ' ').trim().slice(0, 550);
+  const digitos = String(telefoneCliente || '').replace(/\D/g, '');
+  return digitos ? `${texto} | Conversa e fotos: ${BACKEND_URL}${prefixo}/whatsapp/conversas/${digitos}` : texto;
+}
+
 async function escalarAtendimento(telefoneCliente, motivo) {
   try {
     if (pool) {
@@ -5786,7 +5913,7 @@ async function escalarAtendimento(telefoneCliente, motivo) {
         [telefoneCliente, motivo || 'não especificado']
       );
     }
-    await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivo || 'não especificado' });
+    await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivo, telefoneCliente, '/admin') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o dono sobre escalação:', err.message);
   }
@@ -5817,7 +5944,7 @@ async function notificarTrocaDevolucao(telefoneCliente, motivo) {
     }
   }
   try {
-    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivo || 'não especificado' });
+    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivo, telefoneCliente, '/vendedor') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o João sobre troca/devolução:', err.message);
     // Sem alerta visível, uma falha aqui só aparecia como console.error

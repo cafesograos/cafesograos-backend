@@ -330,6 +330,20 @@ async function initDb() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_mensagens_phone ON whatsapp_mensagens (phone, created_at);`);
+  // 18/12/2026: fotos que o cliente manda (reclamação, produto com
+  // problema, comprovante) ficam guardadas pra o dono e o João verem na
+  // conversa do painel — antes só ficava escrito "[foto enviada]".
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_midias (
+      id SERIAL PRIMARY KEY,
+      mensagem_id INTEGER,
+      phone TEXT NOT NULL,
+      mime TEXT,
+      dados BYTEA,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_midias_mensagem ON whatsapp_midias (mensagem_id);`);
 
   // Fila de escalações pra humano — o dono nunca fala direto com o cliente,
   // ele responde pro número da loja e a gente repassa (ver escalarAtendimento
