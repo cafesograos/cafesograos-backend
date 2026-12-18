@@ -349,6 +349,8 @@ async function initDb() {
       created_at TIMESTAMPTZ DEFAULT now()
     );
   `);
+  // Quando o arquivo foi pro e-mail de backup das reclamações (ver backup.js).
+  await pool.query(`ALTER TABLE whatsapp_midias ADD COLUMN IF NOT EXISTS backup_em TIMESTAMPTZ;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_midias_mensagem ON whatsapp_midias (mensagem_id);`);
   // 18/12/2026: mensagem recebida fica gravada até ser respondida. Com a
   // espera de 2 min, um reinício do servidor no meio perdia a mensagem (ver
