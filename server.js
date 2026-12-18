@@ -3714,7 +3714,17 @@ function handlerRastreio(urlBase) {
       [codigo, req.params.id]
     );
     const order = rows[0];
-    if (order) await enviarEmailRastreio(order);
+    // Próprio try/catch -- o código de rastreio já foi salvo na linha de
+    // cima; se só o e-mail falhar (Resend recusou), isso não pode virar erro
+    // pra quem está no painel, que já fez a parte dele com sucesso.
+    if (order) {
+      try {
+        await enviarEmailRastreio(order);
+      } catch (err) {
+        console.error(`Falha ao enviar e-mail de rastreio (pedido #${order.id}):`, err);
+        Sentry.captureException(err, { extra: { orderId: order.id, email: 'rastreio_manual' } });
+      }
+    }
     logAdminAcao(req, 'rastreio_atualizado', `pedido #${req.params.id} → "${codigo}"`);
 
     res.redirect(voltarParaPedido(urlBase, req.body?.status, req.params.id));
@@ -3945,7 +3955,17 @@ function handlerFretePagar(urlBase) {
       }
 
       const { rows: atualizado } = await pool.query('UPDATE orders SET tracking_code = $1 WHERE id = $2 RETURNING *', [codigo, order.id]);
-      await enviarEmailRastreio(atualizado[0]);
+      // Próprio try/catch -- o frete já foi pago e a etiqueta já foi gerada
+      // nesse ponto; se só o e-mail falhar, isso não pode cair no catch de
+      // baixo (ali embaixo é erro da API do frete) nem fingir pro admin que o
+      // pagamento do frete falhou quando na verdade só o aviso por e-mail que
+      // não saiu.
+      try {
+        await enviarEmailRastreio(atualizado[0]);
+      } catch (err) {
+        console.error(`Falha ao enviar e-mail de rastreio (pedido #${order.id}):`, err);
+        Sentry.captureException(err, { extra: { orderId: order.id, email: 'rastreio_frete_pago' } });
+      }
       logAdminAcao(req, 'frete_pago', `pedido #${order.id} → rastreio ${codigo}`);
       res.redirect(`${urlBase}?frete_ok=pago&id=${order.id}`);
     } catch (err) {
@@ -4199,6 +4219,7 @@ app.post('/api/newsletter', formularioLimiter, async (req, res) => {
         });
       } catch (emailErr) {
         console.error('Contato salvo, mas falhou o e-mail de boas-vindas:', emailErr);
+        Sentry.captureException(emailErr, { extra: { email, etapa: 'boas_vindas_lead' } });
       }
     }
     res.json({ ok: true, message: 'Prontinho! Você vai ficar sabendo das novidades em primeira mão.' });

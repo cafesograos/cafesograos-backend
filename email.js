@@ -30,7 +30,12 @@ async function enviarEmail({ to, subject, html, attachments }) {
   if (!res.ok) {
     const corpoResposta = await res.text();
     console.error('Erro ao enviar e-mail via Resend:', res.status, corpoResposta);
-    return { ok: false, status: res.status, body: corpoResposta };
+    // Lança em vez de só retornar { ok: false } -- quem chama (server.js) já
+    // está em try/catch esperando exceção pra mandar pro Sentry; antes disso,
+    // uma recusa do Resend (limite, chave suspensa, destinatário bloqueado
+    // etc.) só virava esse console.error, que some no restart do container,
+    // sem ninguém ficar sabendo que aquele e-mail nunca chegou.
+    throw new Error(`Resend recusou o e-mail (${res.status}): ${corpoResposta}`);
   }
   console.log('E-mail enviado para', to, '—', subject);
   return { ok: true };
