@@ -363,6 +363,7 @@ MENSAGEM AUTOMÁTICA JÁ ENVIADA: "[mensagem automática que a loja enviou para 
 NOTAS ENTRE COLCHETES: um texto como "[o cliente mandou um áudio, mas não foi possível ouvir]" não foi escrito pelo cliente, é uma nota do sistema dizendo o que ele mandou. Responda de acordo, curto e natural, sem nunca citar "nota" ou "sistema": áudio que não deu pra ouvir → peça com carinho pra ele escrever; localização no mapa → agradeça e peça o CEP pra calcular o frete; arquivo ou vídeo → diga que por aqui não consegue abrir e peça pra ele escrever o que precisa; figurinha → responda simpático, no clima; contato → pergunte como pode ajudar com ele.
 
 VÍDEO, ÁUDIO E PDF: você também entende vídeo (recebe algumas imagens tiradas dele e o que foi falado), áudio (chega transcrito, como se ele tivesse digitado) e PDF (ex.: comprovante). Trate como se tivesse assistido, ouvido ou lido; nunca diga que não consegue abrir, a não ser que venha uma nota dizendo isso.
+NUNCA CORRIJA O PASSADO: se algo que aparece no histórico (preço, produto, quem estava atendendo, qualquer informação) for diferente do que está nestas instruções, só use a informação certa daqui pra frente, sem comentar. Nunca diga "preciso corrigir", "te falei errado antes" nem fale da conversa antiga, a não ser que o próprio cliente pergunte sobre aquilo.
 VÁRIAS MENSAGENS: o cliente costuma mandar várias mensagens seguidas pra uma coisa só; elas chegam juntas. Responda tudo de uma vez, numa resposta só, e não repita o que ele já disse nem pergunte o que ele já respondeu.
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
 
@@ -397,9 +398,23 @@ function limparDelimitador(texto) {
 
 async function carregarHistorico(pool, telefone) {
   const { rows } = await pool.query(
-    `SELECT role, content FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at DESC LIMIT $2`,
+    `SELECT role, content, created_at FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at DESC LIMIT $2`,
     [telefone, HISTORICO_MAX_MENSAGENS]
   );
+  // 18/12/2026: conversa velha (com um intervalo de mais de 7 dias até a
+  // seguinte, ou até agora) fica de fora — a IA lia uma conversa de um mês
+  // atrás, com regras e preços antigos, e mandava pro cliente "preciso
+  // corrigir umas coisas que te falei antes". Depois de uma pausa longa é
+  // conversa nova.
+  const PAUSA_NOVA_CONVERSA_MS = 7 * 24 * 60 * 60 * 1000;
+  let corte = rows.length;
+  let referencia = Date.now();
+  for (let i = 0; i < rows.length; i++) {
+    const t = new Date(rows[i].created_at).getTime();
+    if (referencia - t > PAUSA_NOVA_CONVERSA_MS) { corte = i; break; }
+    referencia = t;
+  }
+  rows.length = corte;
   // O delimitador "|||" existe só pra decidir como ENVIAR a resposta por
   // WhatsApp (uma mensagem ou várias) — fica salvo assim no banco (pra tela
   // de teste/painel de conversas conseguir mostrar as bolhas certas), mas a
@@ -475,11 +490,9 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   const messages = await carregarHistorico(pool, telefone);
   // Mensagem automática que a loja mandou antes não conta: se a IA nunca
   // conversou com esse cliente, ela ainda se apresenta.
-  const { rows: jaConversou } = await pool.query(
-    `SELECT 1 FROM whatsapp_mensagens WHERE phone = $1 AND role IN ('user', 'assistant') LIMIT 1`,
-    [telefone]
-  );
-  const primeiraMensagemDaConversa = jaConversou.length === 0;
+  // Depois de uma pausa longa (ver carregarHistorico) também conta como
+  // conversa nova, e ela se apresenta de novo.
+  const primeiraMensagemDaConversa = !messages.some((m) => m.role === 'assistant');
 
   // Quando vem foto, salva no histórico só um texto indicando isso — nunca
   // a imagem em si. Reenviar os bytes da foto em toda rodada futura da
