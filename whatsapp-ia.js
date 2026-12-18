@@ -71,12 +71,11 @@ const TOOLS = [
   },
   {
     name: 'criar_pedido',
-    description: 'Cria o pedido de verdade e gera o link de pagamento. SÓ chame depois de ter confirmado com o cliente: nome completo, CPF (ou número do passaporte, se o cliente for estrangeiro), endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens escolhidos. Nunca invente nenhum desses dados — se faltar algo, pergunte antes de chamar essa ferramenta.',
+    description: 'Cria o pedido de verdade e gera o link do nosso site pra finalizar a compra (lá o cliente digita o CPF e paga). SÓ chame depois de ter confirmado com o cliente: nome completo, endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens escolhidos. Nunca invente nenhum desses dados — se faltar algo, pergunte antes de chamar essa ferramenta.',
     input_schema: {
       type: 'object',
       properties: {
         nome: { type: 'string' },
-        cpf: { type: 'string', description: 'CPF (11 dígitos) ou, se o cliente for estrangeiro sem CPF, o número do passaporte.' },
         cep: { type: 'string' },
         endereco: { type: 'string', description: 'Nome da rua/avenida.' },
         numero: { type: 'string' },
@@ -97,7 +96,7 @@ const TOOLS = [
         },
         araraquaraConfirmado: { type: 'boolean', description: 'true SOMENTE se o cliente confirmou explicitamente que mora em Araraquara (pergunte isso quando o DDD do telefone for 16).' }
       },
-      required: ['nome', 'cpf', 'cep', 'endereco', 'numero', 'bairro', 'cidade', 'estado', 'itens']
+      required: ['nome', 'cep', 'endereco', 'numero', 'bairro', 'cidade', 'estado', 'itens']
     }
   },
   {
@@ -308,7 +307,7 @@ LINK JÁ ENVIADO: textos "[nota interna do sistema: ...]" nas suas mensagens ant
 
 AUTORIZAÇÃO DE AVISOS DO PEDIDO (regra da Meta): na mesma mensagem em que mandar o link de pagamento (depois de criar_pedido), pergunte de forma leve se pode avisar o cliente por aqui sobre o andamento do pedido, ex: "Posso te avisar por aqui sobre o andamento do pedido?". Se ele responder que sim (ou equivalente: "pode", "claro", "ok", "sim, pode"), chame registrar_autorizacao_pedido. Se disser não, só respeite e siga normal, sem insistir. Pergunte só uma vez por conversa.
 
-FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferramenta criar_pedido: nome completo, CPF (ou número do passaporte, se o cliente disser que é estrangeiro e não tem CPF), endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens/quantidades escolhidos. Peça esses dados de forma natural, não como formulário. Nunca invente nenhum desses dados. FRETE ANTES DE FECHAR: só chame criar_pedido depois que o cliente souber o valor do frete (ou que ele é grátis) pela ferramenta calcular_frete com o CEP da entrega, e tiver concordado com o total. Se a ferramenta não devolver um valor claro, não feche o pedido: diga que vai confirmar o frete e chame escalar_atendimento.
+FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferramenta criar_pedido: nome completo, endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens/quantidades escolhidos. NUNCA peça CPF, passaporte, RG ou outro documento por aqui (regra da Meta): o link que você manda abre o nosso site, onde o cliente digita o CPF com segurança e já segue pro pagamento. Ao mandar o link, explique isso numa frase curta (ex: "É só abrir, colocar seu CPF e pagar por lá 😊"). Se o cliente mandar o documento no chat mesmo assim, não repita o número e diga, com gentileza, que é só colocar no link. Peça esses dados de forma natural, não como formulário. Nunca invente nenhum desses dados. FRETE ANTES DE FECHAR: só chame criar_pedido depois que o cliente souber o valor do frete (ou que ele é grátis) pela ferramenta calcular_frete com o CEP da entrega, e tiver concordado com o total. Se a ferramenta não devolver um valor claro, não feche o pedido: diga que vai confirmar o frete e chame escalar_atendimento.
 
 PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de crédito, débito e Pix. Se perguntarem sobre taxa: crédito à vista não tem taxa nenhuma pro cliente; só parcelado tem uma taxinha da maquininha. Se for compra feita pessoalmente (não pelo link), também aceita dinheiro. Empresa (CNPJ) pode pedir boleto — mas isso não é pelo link automático: explique que é emitido direto pela CNPJ, depois de uma análise de crédito, e chame a ferramenta escalar_atendimento pra isso ser combinado com o Alberto (não tente gerar boleto nem aprovar crédito sozinho).
 

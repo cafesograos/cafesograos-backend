@@ -2902,13 +2902,12 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
 // duas diferenças: aplica o brinde de boas-vindas automático (igual ao
 // checkout do site) e entende a regra especial de frete grátis de Araraquara.
 // Sem desconto por enquanto (decisão do dono, Araraquara/CRM ainda em teste).
-async function criarPedidoViaAtendimento({ nome, telefone, cpf, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado }) {
+async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado }) {
   if (!pool) throw new Error('Banco de dados não configurado.');
 
   const itensValidados = validarItensViaAtendimento(itens);
   if (itensValidados.length === 0) throw new Error('Nenhum item válido informado.');
 
-  if (!documentoValido(cpf)) throw new Error('Documento inválido — peça o CPF ou, se for estrangeiro, o número do passaporte.');
   if (!nome || !cep || !endereco || !numero || !bairro || !cidade || !estado) {
     throw new Error('Faltam dados obrigatórios do cliente ou do endereço.');
   }
@@ -2970,21 +2969,67 @@ async function criarPedidoViaAtendimento({ nome, telefone, cpf, cep, endereco, n
     webhookUrl: `${BACKEND_URL}/webhook-infinitepay`
   });
 
+  // O CPF não é pedido no chat (regra da Meta): o cliente digita em
+  // finalizar.html. Código no "#" do endereço, que o navegador não envia pra
+  // servidor nenhum (não fica em log nem vai junto pra outro site).
+  const finalizarToken = crypto.randomBytes(18).toString('base64url');
+
   const sqlInsertIA = `INSERT INTO orders
-      (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, canal_venda, shipping_origem)
-     VALUES ($1,'pending',$2,NULL,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULL,NULL,'whatsapp_ia',$19)`;
+      (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, canal_venda, shipping_origem, finalizar_token, link_pagamento)
+     VALUES ($1,'pending',$2,NULL,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULL,NULL,'whatsapp_ia',$19,$20,$21)
+     RETURNING id`;
   const valoresInsertIA = (freeGiftFinal) => [
-    orderNsu, nome, telefone || null, documentoNormalizado(cpf), cep, endereco, numero, complemento || null,
+    orderNsu, nome, telefone || null, null, cep, endereco, numero, complemento || null,
     bairro, cidade, estado, JSON.stringify(itensParaPedido),
     shippingCost, shippingCarrier, shippingServiceId, Number(pesoTotalKg.toFixed(3)), total,
     freeGiftFinal,
-    freteCalculado.origem
+    freteCalculado.origem, finalizarToken, initPoint
   ];
-  await pool.query(sqlInsertIA, valoresInsertIA(brindeQuantidade > 0));
+  const { rows: [criado] } = await pool.query(sqlInsertIA, valoresInsertIA(brindeQuantidade > 0));
   console.log(`[whatsapp-ia] pedido criado — ${orderNsu} (${nome}, ${reais(total)})`);
 
-  return { link: initPoint, resumo: itensParaPedido, shippingCost, shippingCarrier, gratis: freteGratis, total, origem: freteCalculado.origem };
+  return { link: `${SITE_URL}/finalizar.html#${finalizarToken}`, pedido: criado.id, resumo: itensParaPedido, shippingCost, shippingCarrier, gratis: freteGratis, total, origem: freteCalculado.origem };
 }
+
+// ---- Página finalizar.html do site (pedido feito pela IA no WhatsApp) ----
+const PADRAO_FINALIZAR_TOKEN = /^[\w-]{24}$/;
+async function pedidoParaFinalizar(token) {
+  if (!pool || !PADRAO_FINALIZAR_TOKEN.test(String(token || ''))) return null;
+  const { rows } = await pool.query(
+    `SELECT id, status, customer_name, customer_cpf, items, shipping_cost, total, link_pagamento FROM orders
+     WHERE finalizar_token = $1 AND created_at > now() - interval '7 days'`,
+    [token]
+  );
+  return rows[0] || null;
+}
+const PEDIDO_NAO_ENCONTRADO = 'Este link não vale mais. Chame a gente no WhatsApp que mandamos um novo.';
+
+app.post('/api/finalizar/consultar', formularioLimiter, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const pedido = await pedidoParaFinalizar(req.body?.token);
+  if (!pedido) return res.status(404).json({ error: PEDIDO_NAO_ENCONTRADO });
+  // Só o necessário pra conferir a compra: nada de endereço, telefone ou CPF.
+  res.json({
+    pedido: pedido.id,
+    pago: pedido.status === 'approved',
+    nome: String(pedido.customer_name || '').trim().split(/\s+/)[0] || '',
+    itens: (pedido.items || []).map((i) => ({ nome: i.title, quantidade: i.quantity, preco: Number(i.unit_price) })),
+    frete: Number(pedido.shipping_cost) || 0,
+    total: Number(pedido.total)
+  });
+}));
+
+app.post('/api/finalizar/documento', formularioLimiter, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const pedido = await pedidoParaFinalizar(req.body?.token);
+  if (!pedido || !pedido.link_pagamento) return res.status(404).json({ error: PEDIDO_NAO_ENCONTRADO });
+  if (pedido.status === 'approved') return res.status(409).json({ error: 'Este pedido já foi pago. Obrigado!' });
+  if (typeof req.body?.documento !== 'string' || !documentoValido(req.body.documento)) {
+    return res.status(400).json({ error: 'Digite um CPF válido.' });
+  }
+  await pool.query(`UPDATE orders SET customer_cpf = $1 WHERE id = $2 AND status <> 'approved'`, [documentoNormalizado(req.body.documento), pedido.id]);
+  res.json({ link: pedido.link_pagamento });
+}));
 
 // Usado pela ferramenta "consultar_pedido" da IA do WhatsApp — pega o pedido
 // mais recente desse telefone, sem precisar que o cliente informe o número.

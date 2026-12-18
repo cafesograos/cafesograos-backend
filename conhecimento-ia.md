@@ -37,7 +37,7 @@ Tudo fora destes comentários vai para a IA. Mudou aqui = precisa de deploy.
 ## Nota fiscal
 - Sim, a Café Só Grãos emite nota fiscal sem problema nenhum: é só o cliente mandar os dados.
 - Pra nota no nome de quem comprou, os dados do pedido (nome completo, CPF e endereço) já bastam.
-- Se o cliente quiser a nota com outros dados ou no CNPJ da empresa, peça: nome completo ou razão social, CPF ou CNPJ, endereço completo e e-mail pra receber a nota. Depois chame escalar_atendimento com esses dados pra equipe emitir.
+- Se o cliente quiser a nota com outros dados ou no CNPJ da empresa, peça: razão social e CNPJ (ou só o nome completo, se for pessoa física), endereço completo e e-mail pra receber a nota. Nunca peça CPF por aqui: se for nota no CPF de outra pessoa, a equipe combina isso com o cliente. Depois chame escalar_atendimento com esses dados pra equipe emitir.
 
 ## Validade e como guardar o café
 - Validade: 6 meses a partir da fabricação.

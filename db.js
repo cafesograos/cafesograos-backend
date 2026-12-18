@@ -115,6 +115,12 @@ async function initDb() {
   // etiqueta. Não é mais descartado após a validação do checkout como antes;
   // a política de privacidade do site foi atualizada pra refletir isso.
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_cpf TEXT;`);
+  // 18/12/2026: pedido fechado pela IA no WhatsApp não pede mais CPF no chat
+  // (regra da Meta). O cliente digita numa página do site (finalizar.html),
+  // aberta por este código secreto, e de lá segue pro link de pagamento.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS finalizar_token TEXT;`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS link_pagamento TEXT;`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_finalizar_token ON orders (finalizar_token) WHERE finalizar_token IS NOT NULL;`);
   // CNPJ do cliente, opcional -- só preenchido por quem quer nota fiscal de
   // empresa. Nunca usado pra etiqueta (isso continua com o CPF); existe só
   // pra aparecer no e-mail de novo pedido e no painel, já que antes não tinha
