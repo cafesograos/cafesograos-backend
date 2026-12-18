@@ -344,6 +344,18 @@ async function initDb() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_midias_mensagem ON whatsapp_midias (mensagem_id);`);
+  // 18/12/2026: mensagem recebida fica gravada até ser respondida. Com a
+  // espera de 2 min, um reinício do servidor no meio perdia a mensagem (ver
+  // retomarMensagensPerdidas em whatsapp-oficial.js).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_entrada (
+      msg_id TEXT PRIMARY KEY,
+      telefone TEXT NOT NULL,
+      corpo JSONB NOT NULL,
+      recebida_em TIMESTAMPTZ DEFAULT now(),
+      tratada_em TIMESTAMPTZ
+    );
+  `);
 
   // Fila de escalações pra humano — o dono nunca fala direto com o cliente,
   // ele responde pro número da loja e a gente repassa (ver escalarAtendimento

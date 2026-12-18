@@ -1142,7 +1142,7 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
         // 08/12/2026: confirmação também é mensagem iniciada pela loja -- só
         // pra pedido do site (aviso de consentimento), cliente que autorizou
         // na conversa ou que escreveu pra gente nas últimas 24h.
-        const podeConfirmar = telefoneOrder && (
+        const podeConfirmar = telefoneOrder && !(await estaDescadastradoWhatsApp(telefoneOrder)) && (
           order.canal_venda === 'site'
           || (await pool.query(`SELECT 1 FROM whatsapp_consentimento_pedido WHERE telefone = $1`, [String(order.customer_phone || '').replace(/\D/g, '').slice(-11)])).rows.length > 0
           || await clienteDentroDaJanela24h(telefoneOrder)
@@ -1802,7 +1802,17 @@ function escapeHtml(value) {
 // nenhuma regra que olha "a última resposta da IA" (retomar conversa, ritmo
 // de resposta) passa a contar mensagem automática como se fosse a IA
 // conversando. Avisos pro dono e pro João não entram (não são clientes).
+// 18/12/2026: nome do cadastro vem de todo jeito ("LUCINEIA", "K A Z U H I T O",
+// "Na", endereço no campo do nome) e ia assim pra mensagem. Arruma a
+// maiúscula e, se não parecer nome, usa "cliente".
+function nomeParaMensagem(nome) {
+  const primeiro = String(nome || '').trim().split(/\s+/)[0] || '';
+  if (primeiro.length < 3 || !/^[\p{L}'’-]+$/u.test(primeiro)) return 'cliente';
+  return primeiro.charAt(0).toLocaleUpperCase('pt-BR') + primeiro.slice(1).toLocaleLowerCase('pt-BR');
+}
+
 async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
+  if (parametros.nome_cliente !== undefined) parametros = { ...parametros, nome_cliente: nomeParaMensagem(parametros.nome_cliente) };
   const resultado = await enviarTemplateWhatsAppMeta(telefone, nomeTemplate, parametros);
   try {
     let digitos = String(telefone || '').replace(/\D/g, '');
@@ -1843,7 +1853,7 @@ function renderizarBolhasMensagem(m) {
       ${ehTemplate ? '<div class="pedido-detalhe" style="font-size:11px;margin-bottom:2px;text-align:right;">📨 Mensagem automática</div>' : ''}
       <div class="pedido-card" style="background:${ehTemplate ? '#5c4033' : (daLoja ? '#211714' : '#fff')};color:${daLoja ? '#fff' : '#211714'};padding:10px 14px;">
         ${escapeHtml(parte).replace(/\n/g, '<br>')}
-        ${i === 0 && Array.isArray(m.midias) && m.midias.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${m.midias.map((md) => { const url = `${m.prefixoMidia || '/admin'}/whatsapp/midia/${Number(md.id)}`; const mime = String(md.mime || ''); return mime.startsWith('video/') ? `<video controls preload="metadata" src="${url}" style="max-width:240px;border-radius:8px;"></video>` : mime.startsWith('image/') ? `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="foto do cliente" style="max-width:220px;max-height:220px;border-radius:8px;display:block;"></a>` : `<a href="${url}" target="_blank" rel="noopener noreferrer">📄 abrir arquivo</a>`; }).join('')}</div>` : ''}
+        ${i === 0 && Array.isArray(m.midias) && m.midias.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${m.midias.map((md) => { const url = `${m.prefixoMidia || '/admin'}/whatsapp/midia/${Number(md.id)}`; const mime = String(md.mime || ''); return mime.startsWith('audio/') ? `<audio controls preload="none" src="${url}" style="max-width:240px;"></audio>` : mime.startsWith('video/') ? `<video controls preload="metadata" src="${url}" style="max-width:240px;border-radius:8px;"></video>` : mime.startsWith('image/') ? `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="foto do cliente" style="max-width:220px;max-height:220px;border-radius:8px;display:block;"></a>` : `<a href="${url}" target="_blank" rel="noopener noreferrer">📄 abrir arquivo</a>`; }).join('')}</div>` : ''}
       </div>
       ${i === partes.length - 1 ? `<div class="pedido-detalhe" style="font-size:11px;margin-top:2px;text-align:${daLoja ? 'right' : 'left'};">${escapeHtml(new Date(m.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>` : ''}
     </div>
@@ -2984,9 +2994,9 @@ async function consultarPedidoPorTelefone(telefone) {
   // como a pessoa digitou (sem "55" na frente), mas o WhatsApp sempre manda
   // com "55"; comparação exata nunca bateria entre os dois canais.
   const { rows } = await pool.query(
-    `SELECT id, status, items, total, tracking_code, shipping_origem FROM orders
+    `SELECT id, status, items, total, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at FROM orders
      WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11)
-     ORDER BY created_at DESC LIMIT 1`,
+     ORDER BY created_at DESC LIMIT 4`,
     [telefone]
   );
   if (!rows[0]) return { encontrado: false };
@@ -2996,6 +3006,15 @@ async function consultarPedidoPorTelefone(telefone) {
   return {
     encontrado: true,
     numero: o.id,
+    // 18/12/2026: a IA precisa da data e do canal pra conferir se é o pedido
+    // de que o cliente está falando (regra PEDIDO CERTO), e dos anteriores.
+    data_da_compra: new Date(o.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
+    comprado_por: { site: 'site', whatsapp_ia: 'WhatsApp', vendedor: 'vendedor' }[o.canal_venda] || null,
+    transportadora: o.shipping_carrier || null,
+    pedidos_anteriores: rows.slice(1).map((r) => ({
+      numero: r.id, status: r.status, total: Number(r.total), itens: r.items,
+      data_da_compra: new Date(r.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    })),
     status: o.status,
     total: Number(o.total),
     itens: o.items,
@@ -3070,9 +3089,10 @@ async function clienteDentroDaJanela24h(telefone) {
   if (!pool) return false;
   const { rows } = await pool.query(
     `SELECT 1 FROM whatsapp_mensagens
-     WHERE phone = $1 AND role = 'user' AND created_at >= now() - interval '24 hours'
+     WHERE RIGHT(phone, 11) = $1 AND role = 'user' AND created_at >= now() - interval '24 hours'
      LIMIT 1`,
-    [telefone]
+    // Últimos 11 dígitos: há quem chame com "+55..." e o histórico guarda "55...".
+    [String(telefone || '').replace(/\D/g, '').slice(-11)]
   );
   return rows.length > 0;
 }
@@ -5056,7 +5076,7 @@ async function enviarMidiaWhatsApp(req, res) {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
   const { rows } = await pool.query(`SELECT mime, dados FROM whatsapp_midias WHERE id = $1`, [Number(req.params.id) || 0]);
   if (!rows[0]?.dados) return res.status(404).send('Foto não encontrada.');
-  res.set('Content-Type', /^(image\/(jpeg|png|webp|gif)|video\/(mp4|3gpp|quicktime)|application\/pdf)$/.test(rows[0].mime || '') ? rows[0].mime : 'application/octet-stream');
+  res.set('Content-Type', /^(image\/(jpeg|png|webp|gif)|video\/(mp4|3gpp|quicktime)|audio\/(ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(rows[0].mime || '') ? rows[0].mime : 'application/octet-stream');
   res.set('Cache-Control', 'private, max-age=86400');
   res.set('X-Content-Type-Options', 'nosniff');
   res.send(rows[0].dados);
@@ -5133,6 +5153,7 @@ app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, 
     const mime = String(md.mime || '');
     if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) return `<img src="data:${mime};base64,${md.b64}" style="max-width:320px;max-height:320px;margin:6px 6px 0 0;border:1px solid #ccc;">`;
     if (mime.startsWith('video/')) return `<video controls src="data:${escapeHtml(mime)};base64,${md.b64}" style="max-width:320px;margin:6px 6px 0 0;"></video><div style="font-size:11px;">(vídeo — aparece na tela; no PDF impresso fica só o quadro)</div>`;
+    if (mime.startsWith('audio/')) return `<audio controls src="data:${escapeHtml(mime)};base64,${md.b64}" style="margin-top:6px;"></audio>`;
     return `<div style="font-size:12px;">[arquivo ${escapeHtml(mime)} guardado no sistema]</div>`;
   };
   res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Dossiê ${escapeHtml(phone)}</title>
@@ -5835,14 +5856,14 @@ async function processarFilaRetomarConversaWhatsApp() {
       `SELECT phone FROM (
          SELECT DISTINCT ON (phone) phone, role, created_at
          FROM whatsapp_mensagens
-         WHERE phone NOT IN ($1, $2)
+         WHERE phone NOT IN ($1, $2, $3)
          ORDER BY phone, created_at DESC
        ) ultima
        WHERE role = 'assistant'
          AND (created_at AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date - interval '1 day'
          AND EXTRACT(HOUR FROM created_at AT TIME ZONE 'America/Sao_Paulo') >= 18
        LIMIT 5`,
-      [TELEFONE_TESTE_IA, OWNER_WHATSAPP_NUMBER]
+      [TELEFONE_TESTE_IA, OWNER_WHATSAPP_NUMBER, JOAO_FINANCEIRO_WHATSAPP_NUMBER]
     );
     for (const { phone } of rows) {
       try {
@@ -5866,10 +5887,8 @@ async function processarFilaRetomarConversaWhatsApp() {
         // não texto livre (ver comentário da função) — se a Meta ainda não
         // aprovou "retomar_conversa_atendimento", a chamada abaixo só falha
         // (cai no catch, nada é enviado) em vez de arriscar texto livre.
-        const textoRetomada = `Oi ${nomeFormatado}! Vi que nossa conversa ficou parada — ainda posso te ajudar com alguma coisa?`;
         await executarEmFilaPorTelefone(phone, async () => {
           await enviarTemplateWhatsApp(phone, WHATSAPP_TEMPLATES.retomar_conversa, { nome_cliente: nomeFormatado });
-          await salvarRespostaAssistente(pool, phone, textoRetomada);
         });
         console.log(`WhatsApp de retomada de conversa enviado pra ${phone}.`);
       } catch (err) {
@@ -5916,6 +5935,7 @@ async function escalarAtendimento(telefoneCliente, motivo) {
     await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivo, telefoneCliente, '/admin') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o dono sobre escalação:', err.message);
+    Sentry.captureException(err, { extra: { telefoneCliente, motivo, etapa: 'escalar_atendimento' } });
   }
 }
 
@@ -5977,7 +5997,7 @@ async function notificarTrocaDevolucao(telefoneCliente, motivo) {
 async function notificarAtacadoJoao(telefoneCliente, motivo) {
   const motivoTexto = `ATACADO/REVENDA: ${motivo || 'cliente quer comprar no atacado'}`.slice(0, 300);
   try {
-    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoTexto });
+    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivoTexto, telefoneCliente, '/vendedor') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o João sobre atacado:', err.message);
     Sentry.captureException(err, { extra: { telefoneCliente, motivo, etapa: 'notificar_atacado_joao' } });
@@ -6124,7 +6144,10 @@ const PADROES_MENSAGEM_ROBO = [
   /(esta e uma |)mensagem automatica/,
   /atendimento automatico/,
   /menu principal/,
-  /nao entendi sua resposta/
+  /nao entendi sua resposta/,
+  /entendo melhor frases mais curtas/,
+  /posso te ajudar com varios assuntos/,
+  /digitar? o que voce precisa/
 ];
 function pareceMensagemDeRobo(texto) {
   const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

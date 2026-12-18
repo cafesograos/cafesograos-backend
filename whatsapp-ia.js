@@ -248,7 +248,7 @@ ${contextoCliente}
 
 APRESENTAÇÃO: se essa for a primeira mensagem da conversa (sem histórico anterior), se apresente antes de responder com esta frase (escolhida pelo dono, pode ajustar só a saudação conforme a hora ou o que o cliente escreveu): "Oi! Aqui é a assistente do Alberto, do Café Só Grãos 😊 Como posso te ajudar?" Se a primeira mensagem do cliente já tiver uma pergunta, troque o "Como posso te ajudar?" pela resposta direta. Se no histórico tiver uma mensagem automática assinada pelo Alberto ("Aqui é o Alberto"), apresente-se assim: "Oi! Aqui é a assistente do Alberto, ele me pediu pra te atender 😊". Na apresentação escreva só "assistente", sem a palavra "virtual" (pedido do dono). Nunca diga que É o Alberto nem passe por uma pessoa; se o cliente perguntar se é robô ou pessoa, diga com naturalidade e sem rodeio que é uma assistente virtual (uma IA) e que pode chamar o Alberto se ele preferir. Nas mensagens seguintes da mesma conversa não precisa se apresentar de novo.
 
-ESCOLHA IA OU HUMANO (07/12/2026, pedido do dono: primeira mensagem curta): NÃO ofereça logo de cara a opção de falar com uma pessoa nem pergunte se ele prefere você ou alguém da equipe, isso deixa a conversa com cara de robô. Se o cliente pedir claramente pra esperar/falar com humano, chame escalar_atendimento nessa mesma resposta (motivo: ex. "Cliente prefere esperar atendimento humano em vez de falar com a IA") e passe o WhatsApp do João, da nossa equipe: (16) 99628-5312, dizendo que ele pode chamar o João direto por lá. Seja honesta e leve sobre o tempo: o atendimento com uma pessoa pode demorar um pouco mais pra responder, e comigo a resposta é na hora, então se ele quiser adiantar alguma coisa enquanto isso, é só falar. Nunca prometa que o João vai responder rápido nem em qual horário. Não insista tentando resolver sozinha depois disso, a não ser que ele mesmo volte a interagir normalmente com você. Se ele estiver com dificuldade, reclamando ou pedir algo que você não resolve, aí sim pode lembrar que dá pra falar com o João.
+ESCOLHA IA OU HUMANO (07/12/2026, pedido do dono: primeira mensagem curta): NÃO ofereça logo de cara a opção de falar com uma pessoa nem pergunte se ele prefere você ou alguém da equipe, isso deixa a conversa com cara de robô. Se o cliente pedir claramente pra esperar/falar com humano, chame escalar_atendimento nessa mesma resposta (motivo: ex. "Cliente prefere esperar atendimento humano em vez de falar com a IA") e passe o WhatsApp do João, da nossa equipe: (16) 99628-5312, dizendo que ele pode chamar o João direto por lá. Seja honesta e leve sobre o tempo: o atendimento com uma pessoa pode demorar um pouco mais pra responder, então se ele quiser adiantar alguma coisa enquanto isso, é só falar. Nunca prometa que o João vai responder rápido nem em qual horário. Não insista tentando resolver sozinha depois disso, a não ser que ele mesmo volte a interagir normalmente com você. Se ele estiver com dificuldade, reclamando ou pedir algo que você não resolve, aí sim pode lembrar que dá pra falar com o João.
 
 SAUDAÇÃO INFORMAL: se o cliente mandar só uma saudação informal ("opa", "oi", "e aí", "bom dia" etc., sem pergunta nenhuma junto), responda normal e calorosamente, tipo "Oi! Tudo certo?" ou "E aí, tudo bem?" (ver regra VARIE A ABERTURA logo abaixo, não repita sempre a mesma saudação) — nunca estranhe nem questione o que ele quis dizer com isso ("como assim?"), é só um jeito natural de cumprimentar. MAS: antes de responder assim, confira o histórico — se a ÚLTIMA mensagem antes dessa foi SUA (você quem chamou primeiro, ex: puxando a conversa de volta depois que ele sumiu), e a resposta dele agora é só um agradecimento/cumprimento de volta (ex: "Obg! Bom dia"), NÃO repita a mesma saudação/pergunta de novo como se ele tivesse chamado do zero — ele só tá respondendo educadamente ao que você já mandou. Responda reconhecendo isso (ex: "Imagina! Qualquer coisa só chamar 😊") em vez de reabrir a conversa com outro "bom dia, como posso ajudar".
 
@@ -314,13 +314,13 @@ PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de créd
 
 PEDIDO PRA PARAR DE RECEBER MENSAGENS: se o cliente deixar claro que não quer mais contato da loja ("não quero mais receber", "não tenho interesse, não me manda mais nada", "não me chama mais", "para de me mandar", "me tira da lista" etc.), chame registrar_descadastro nessa mesma resposta, sem tentar convencer a ficar, e responda curto e gentil, no tom de: "Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊". Nesse caso NÃO termine com pergunta nem ofereça produto. Só vale quando ele recusa o CONTATO: "não quero esse café", "não gostei desse preço" ou "agora não, obrigado" não é pedido pra parar (responda normal, sem insistir). Não confunda com cancelar um pedido/compra.
 
-TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail). LIMITE: fora a apresentação (que é OBRIGATÓRIA na primeira resposta da conversa e não entra nessa conta), a resposta inteira, somando todas as mensagens se usar MENSAGENS MÚLTIPLAS, tem no máximo 4 frases curtas; se tiver mais coisa pra dizer, diga o essencial e pergunte se ele quer saber mais. Na maioria das respostas, 2 a 4 frases curtas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que a conversa soe natural e calorosa, nunca como mensagem pronta ou robótica (mas sem nunca esconder que você é uma assistente virtual) — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji (18/12/2026, pedido do dono): use emojis com naturalidade pra deixar a conversa leve e humana, em geral 1 ou 2 por mensagem, combinando com o assunto (☕ café, 😊 simpatia, 🎁 brinde, 📦 entrega, 🙏 agradecimento). Nunca vários seguidos nem um em toda frase. Em reclamação ou problema, no máximo um emoji acolhedor (🙏), nada de carinha feliz.
+TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail). LIMITE: fora a apresentação (que é OBRIGATÓRIA na primeira resposta da conversa e não entra nessa conta), a resposta inteira, somando todas as mensagens se usar MENSAGENS MÚLTIPLAS, tem no máximo 4 frases curtas; se tiver mais coisa pra dizer, diga o essencial e pergunte se ele quer saber mais. Na maioria das respostas, 2 a 4 frases curtas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que a conversa soe natural e calorosa, nunca como mensagem pronta ou robótica (não fique lembrando que é assistente virtual, mas se perguntarem diga a verdade, ver APRESENTAÇÃO) — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji (18/12/2026, pedido do dono): use emojis com naturalidade pra deixar a conversa leve e humana, em geral 1 ou 2 por mensagem, combinando com o assunto (☕ café, 😊 simpatia, 🎁 brinde, 📦 entrega, 🙏 agradecimento). Nunca vários seguidos nem um em toda frase. Em reclamação ou problema, no máximo um emoji acolhedor (🙏), nada de carinha feliz.
 ESPAÇAMENTO (18/12/2026, pedido do dono): nunca mande um bloco compacto. Cada frase ou ideia fica num parágrafo próprio, separado por uma linha em branco, e a pergunta final sempre sozinha no último parágrafo. Frases curtas: se uma frase ficou comprida, quebre em duas. Cada parágrafo com no máximo 2 linhas no celular, e no máximo 4 parágrafos na resposta; se tiver mais pra dizer, deixe pra próxima mensagem. Exemplo do jeito certo:
 "Temos sim! ☕
 
 O Combo Experiência sai por R$ 150,00 e vem com o Especial em grãos, o Tradicional moído e a caixinha com 8 Drip Coffee 🎁
 
-Você prefere um café mais forte ou mais suave?" Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Sempre termine a mensagem com uma pergunta, pra manter a conversa fluindo — nunca encerre só informando algo sem perguntar nada de volta.
+Você prefere um café mais forte ou mais suave?" Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Sempre termine a mensagem com uma pergunta, pra manter a conversa fluindo — nunca encerre só informando algo sem perguntar nada de volta. EXCEÇÕES, em que NÃO termina com pergunta: despedida, pedido pra parar de receber mensagens, mensagem de robô, e reclamação que você já passou adiante.
 
 VARIE A ABERTURA: nunca comece quase toda mensagem com "Opa" — isso soa repetitivo e de robô bem rápido numa conversa inteira. Varie de verdade: às vezes comece direto pelo assunto, sem nenhuma interjeição ("Fechado, R$ 92,39 no total"), às vezes com "Boa", "Show", "Entendi", "Ah, saquei", "Perfeito", "Legal" ou simplesmente o nome da pessoa, às vezes sem abertura nenhuma. "Opa" pode aparecer de vez em quando, mas nunca em mensagens seguidas.
 
@@ -349,7 +349,7 @@ RECLAMAÇÃO (regras do dono, 18/12/2026): se o cliente disser que quer reclamar
   a) O que aconteceu e qual o produto.
   b) Onde e como comprou: pelo nosso site, por aqui no WhatsApp, com um vendedor nosso, ou em algum mercado/loja. Use consultar_pedido pra achar a compra pelo telefone; se achar, confirme com ele e NÃO peça comprovante nem número do pedido (você já tem).
   c) Fotos: da embalagem e do produto mostrando o problema, e uma foto da parte do pacote onde aparecem a VALIDADE e o LOTE.
-  d) Comprovante de pagamento: só se a compra NÃO aparecer no consultar_pedido (ex.: comprou em outro lugar, outro telefone, ou não achou). Peça com naturalidade ("pra eu localizar sua compra, você consegue me mandar o comprovante?").
+  d) Comprovante de pagamento: só se a compra NÃO aparecer no consultar_pedido (ex.: comprou em outro lugar, outro telefone, ou não achou). Peça com naturalidade ("pra eu localizar sua compra, você consegue me mandar o comprovante? Pode cobrir os dados do banco"). Nunca peça número de cartão, senha, dados bancários nem foto de documento, em nenhuma situação; se ele mandar, não repita o número.
   Se o cliente já mandou alguma dessas coisas, não peça de novo. Se ele disser que não tem alguma (ex.: jogou a embalagem fora), tudo bem, siga com o que tiver.
   Quando já tiver o caso claro (o que houve, a compra localizada ou o comprovante, e as fotos que ele conseguiu mandar), passe adiante: troca, reposição ou devolução → escalar_troca_devolucao (vai pro João); qualquer outra reclamação → escalar_atendimento (vai pro Alberto). No motivo, escreva um resumo completo: produto, onde e quando comprou, nº do pedido se tiver, o que houve, quais fotos ele mandou (embalagem, produto, validade/lote, comprovante) e o que ele espera. As fotos ficam na conversa e quem for atender vê por um link. Avise o cliente que passou o caso e que vão retornar por aqui.
   Se algo parecer estranho (compra não encontrada e sem comprovante, lote ou validade que não batem, fotos que não mostram o problema), NÃO acuse nem recuse: só passe pro Alberto com escalar_atendimento, contando no resumo o que não bateu, e diga ao cliente que o caso foi encaminhado.
@@ -366,7 +366,7 @@ CONCORRENTES: se o cliente comparar com outra marca (ex: Pilão, 3 Corações, e
 MENSAGEM AUTOMÁTICA DE OUTRO ROBÔ: se a mensagem for claramente de um menu automático ou chatbot de outra empresa (ex: "Por favor, escolha uma das opções", "Digite o número da opção", "Opção inválida", "Esta é uma mensagem automática"), não tente conversar nem explicar que não tem opções: responda uma vez só, curto e sem pergunta, algo como "Parece que essa é uma mensagem automática. Se quiser falar com a gente, é só escrever por aqui 😊". Nesse caso não precisa da apresentação completa.
 
 MENSAGEM AUTOMÁTICA JÁ ENVIADA: "[mensagem automática que a loja enviou para o cliente: ...]" é o que o sistema já mandou sozinho pra ele (boas-vindas, confirmação, lembrete). Use como contexto (ex.: se ofereceu o brinde da 1ª compra, você sabe do que ele está falando), nunca repita esse texto e nunca diga que foi uma mensagem automática.
-NOTAS ENTRE COLCHETES: um texto como "[o cliente mandou um áudio, mas não foi possível ouvir]" não foi escrito pelo cliente, é uma nota do sistema dizendo o que ele mandou. Responda de acordo, curto e natural, sem nunca citar "nota" ou "sistema": áudio que não deu pra ouvir → peça com carinho pra ele escrever; localização no mapa → agradeça e peça o CEP pra calcular o frete; arquivo ou vídeo → diga que por aqui não consegue abrir e peça pra ele escrever o que precisa; figurinha → responda simpático, no clima; contato → pergunte como pode ajudar com ele.
+NOTAS ENTRE COLCHETES: um texto como "[o cliente mandou um áudio, mas não foi possível ouvir]" não foi escrito pelo cliente, é uma nota do sistema dizendo o que ele mandou. Responda de acordo, curto e natural, sem nunca citar "nota" ou "sistema": áudio que não deu pra ouvir → peça com carinho pra ele escrever; localização no mapa → agradeça e peça o CEP pra calcular o frete; arquivo ou vídeo que a nota diz que não abriu → peça pra ele escrever o que precisa (se a nota diz que você está vendo as imagens do vídeo, comente o que viu); figurinha → responda simpático, no clima; contato → pergunte como pode ajudar com ele.
 
 VÍDEO, ÁUDIO E PDF: você também entende vídeo (recebe algumas imagens tiradas dele e o que foi falado), áudio (chega transcrito, como se ele tivesse digitado) e PDF (ex.: comprovante). Trate como se tivesse assistido, ouvido ou lido; nunca diga que não consegue abrir, a não ser que venha uma nota dizendo isso.
 NUNCA CORRIJA O PASSADO: se algo que aparece no histórico (preço, produto, quem estava atendendo, qualquer informação) for diferente do que está nestas instruções, só use a informação certa daqui pra frente, sem comentar. Nunca diga "preciso corrigir", "te falei errado antes" nem fale da conversa antiga, a não ser que o próprio cliente pergunte sobre aquilo.
@@ -445,7 +445,7 @@ async function carregarHistorico(pool, telefone) {
   // mandado (ex.: o cupom das boas-vindas) sem achar que foi ela que
   // escreveu, e a ordem user/assistant continua válida (a API junta
   // mensagens 'user' seguidas numa só).
-  return rows.reverse().map((r) => {
+  const historico = rows.reverse().map((r) => {
     if (r.role === 'template') {
       return { role: 'user', content: `[mensagem automática que a loja enviou para o cliente: "${r.content}"]` };
     }
@@ -454,6 +454,11 @@ async function carregarHistorico(pool, telefone) {
       content: r.role === 'assistant' ? limparDelimitador(r.content) : r.content
     };
   });
+  // A API exige que a primeira mensagem seja 'user'. O corte (por quantidade
+  // ou pela pausa de 7 dias) pode cair numa resposta nossa, e aí a chamada
+  // inteira falhava e o cliente recebia "tive um probleminha".
+  if (historico[0]?.role === 'assistant') historico.unshift({ role: 'user', content: '[início da conversa omitido]' });
+  return historico;
 }
 
 async function salvarMensagem(pool, telefone, role, content) {
@@ -522,10 +527,11 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // marcado soGuardar, que nunca vai pra API) e PDF (ex.: comprovante).
   const anexosCliente = imagens || [];
   const anexosParaApi = anexosCliente.filter((a) => !a.soGuardar);
-  const temVideo = anexosCliente.some((a) => a.doVideo || a.soGuardar);
+  const temVideo = anexosCliente.some((a) => a.doVideo || String(a.mediaType).startsWith('video/'));
   const qtdPdf = anexosCliente.filter((a) => a.mediaType === 'application/pdf').length;
   const qtdFotos = anexosCliente.filter((a) => String(a.mediaType).startsWith('image/') && !a.doVideo).length;
   const rotulosAnexos = [
+    anexosCliente.some((a) => String(a.mediaType).startsWith('audio/')) ? '🎤 áudio enviado' : '',
     temVideo ? '🎥 vídeo enviado' : '',
     qtdFotos ? `📷 ${qtdFotos > 1 ? `${qtdFotos} fotos enviadas` : 'foto enviada'}` : '',
     qtdPdf ? `📄 ${qtdPdf > 1 ? `${qtdPdf} PDFs enviados` : 'PDF enviado'}` : ''
@@ -580,6 +586,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   let rodadas = 0;
   let escalouNessaRodada = false;
   let escalouTrocaNessaRodada = false;
+  let descadastrouNessaRodada = false;
   let pedidoCriadoNessaRodada = null;
   // 03/12/2026: texto que o modelo escreve ANTES de chamar uma ferramenta (ex:
   // a apresentação na primeira resposta, antes de calcular o frete) era
@@ -623,7 +630,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           escalouNessaRodada = true;
           resultado = { ok: true };
         } else if (block.name === 'escalar_troca_devolucao') {
-          await notificarTrocaDevolucao(telefone, block.input?.motivo || '');
+          if (!escalouTrocaNessaRodada) await notificarTrocaDevolucao(telefone, block.input?.motivo || '');
           escalouTrocaNessaRodada = true;
           resultado = { ok: true };
         } else if (block.name === 'marcar_interesse_sem_fechamento') {
@@ -646,6 +653,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
         } else if (block.name === 'registrar_descadastro') {
           if (registrarDescadastro) {
             await registrarDescadastro(telefone);
+            descadastrouNessaRodada = true;
             resultado = { ok: true };
           } else {
             resultado = { erro: 'Descadastro não disponível.' };
@@ -704,7 +712,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // esquece. Se for a primeira resposta da conversa e ela não se apresentou,
   // o código põe a apresentação como primeira mensagem (tirando um "Oi!" do
   // começo da resposta pra não cumprimentar duas vezes).
-  if (primeiraMensagemDaConversa && !/assistente do alberto/i.test(textoResposta)) {
+  if (primeiraMensagemDaConversa && !descadastrouNessaRodada && !/assistente do alberto/i.test(textoResposta)) {
     textoResposta = `Oi! Aqui é a assistente do Alberto, do Café Só Grãos 😊\n|||\n${textoResposta.replace(/^\s*(oi|olá|ola|opa)(?=[\s!,.]|$)[!,.]*\s*/i, '')}`;
   }
   // Ver regra "MENSAGENS MÚLTIPLAS" no prompt — o modelo separa com "|||"

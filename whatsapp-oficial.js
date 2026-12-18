@@ -121,10 +121,64 @@ function enfileirarMensagemRecebida(telefone, texto, jidOriginal, imagemReservad
   buffer.timer = setTimeout(() => {
     buffersMensagem.delete(telefone);
     const textoCombinado = buffer.textos.join('\n');
+    const ids = idsEmEspera.get(telefone) || [];
+    idsEmEspera.delete(telefone);
     executarEmFilaPorTelefone(telefone, () => handlerMensagem(telefone, textoCombinado, buffer.jid, buffer.imagens)).catch((err) => {
       console.error('[whatsapp-oficial] erro ao processar mensagem recebida:', err.message);
-    });
+    }).then(() => marcarEntradaTratada(ids));
   }, NUMEROS_INTERNOS.has(String(telefone).replace(/\D/g, '')) ? JANELA_AGRUPAMENTO_INTERNO_MS : JANELA_AGRUPAMENTO_MS);
+}
+
+// ---- Fila gravada no banco (18/12/2026) ----
+// A espera de 2 min vive na memória; se o servidor reinicia nesse meio tempo
+// (ex.: publicação), a mensagem do cliente sumia sem resposta. Agora cada
+// mensagem recebida é gravada e só é marcada como tratada depois de
+// respondida; ao subir, o servidor retoma o que ficou pra trás.
+let poolEntrada = null;
+const idsEmEspera = new Map(); // telefone -> [msg.id]
+
+async function registrarEntrada(msg) {
+  if (!msg.id) return;
+  idsEmEspera.set(msg.from, [...(idsEmEspera.get(msg.from) || []), msg.id]);
+  if (!poolEntrada) return;
+  try {
+    await poolEntrada.query(
+      `INSERT INTO whatsapp_entrada (msg_id, telefone, corpo) VALUES ($1, $2, $3) ON CONFLICT (msg_id) DO NOTHING`,
+      [msg.id, msg.from, JSON.stringify(msg)]
+    );
+  } catch (err) {
+    console.error('[whatsapp-oficial] não consegui gravar a mensagem na fila:', err.message);
+  }
+}
+
+async function marcarEntradaTratada(ids) {
+  if (!poolEntrada || !ids.length) return;
+  try {
+    await poolEntrada.query(`UPDATE whatsapp_entrada SET tratada_em = now() WHERE msg_id = ANY($1)`, [ids]);
+  } catch (err) {
+    console.error('[whatsapp-oficial] não consegui marcar a mensagem como tratada:', err.message);
+  }
+}
+
+async function retomarMensagensPerdidas() {
+  if (!poolEntrada) return;
+  try {
+    await poolEntrada.query(`DELETE FROM whatsapp_entrada WHERE recebida_em < now() - interval '7 days'`);
+    const { rows } = await poolEntrada.query(
+      `SELECT msg_id, corpo FROM whatsapp_entrada
+       WHERE tratada_em IS NULL AND recebida_em > now() - interval '20 hours'
+         AND recebida_em < now() - interval '3 minutes' ORDER BY recebida_em`
+    );
+    for (const { msg_id: id, corpo } of rows) {
+      // Já está na memória DESTE processo: está na espera normal, não se perdeu.
+      if (jaProcessada(id)) continue;
+      console.log(`[whatsapp-oficial] retomando mensagem ${id}, que ficou sem resposta num reinício.`);
+      idsEmEspera.set(corpo.from, [...(idsEmEspera.get(corpo.from) || []), id]);
+      tratarMensagemRecebida(corpo);
+    }
+  } catch (err) {
+    console.error('[whatsapp-oficial] falha ao retomar mensagens perdidas:', err.message);
+  }
 }
 
 // O phone_number_id não muda depois que o número é registrado na conta, então
@@ -411,6 +465,8 @@ async function processarDocumentoRecebido(telefone, documento) {
 async function processarAudioRecebido(telefone, mediaId) {
   try {
     const { buffer, mimeType } = await baixarMidiaWhatsApp(mediaId);
+    // Guarda o áudio original (conversa e dossiê de reclamação), além da transcrição.
+    enfileirarMensagemRecebida(telefone, null, telefone, { base64: buffer.toString('base64'), mediaType: String(mimeType || 'audio/ogg').split(';')[0], soGuardar: true });
     const texto = await transcreverAudio(buffer, mimeType);
     if (!texto) {
       // 03/12/2026: antes ignorava em silêncio e o cliente ficava sem resposta.
@@ -535,6 +591,52 @@ function jaProcessada(msgId) {
   return false;
 }
 
+function tratarMensagemRecebida(msg) {
+  const telefone = msg.from;
+  if (msg.type === 'text' && msg.text?.body) {
+    if (!handlerMensagem) return;
+    enfileirarMensagemRecebida(telefone, msg.text.body, telefone);
+  } else if (msg.type === 'audio' && msg.audio?.id) {
+    processarAudioRecebido(telefone, msg.audio.id).catch((err) => {
+      console.error('[whatsapp-oficial] erro ao processar áudio recebido:', err.message);
+    });
+  } else if (msg.type === 'image' && msg.image?.id) {
+    processarImagemRecebida(telefone, msg.image.id, msg.image.caption).catch((err) => {
+      console.error('[whatsapp-oficial] erro ao processar imagem recebida:', err.message);
+    });
+  } else if (msg.type === 'video' && msg.video?.id) {
+    processarVideoRecebido(telefone, msg.video.id, msg.video.caption).catch((err) => {
+      console.error('[whatsapp-oficial] erro ao processar vídeo recebido:', err.message);
+    });
+  } else if (msg.type === 'document' && msg.document?.id) {
+    processarDocumentoRecebido(telefone, msg.document).catch((err) => {
+      console.error('[whatsapp-oficial] erro ao processar documento recebido:', err.message);
+    });
+  } else if (msg.type === 'button' && msg.button?.text) {
+    // Clique em botão de resposta rápida de template -- vale como texto.
+    enfileirarMensagemRecebida(telefone, msg.button.text, telefone);
+  } else if (msg.type === 'interactive') {
+    const titulo = msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title;
+    if (titulo) enfileirarMensagemRecebida(telefone, titulo, telefone);
+  } else if (msg.type !== 'reaction') {
+    // 03/12/2026: localização, figurinha, documento, vídeo, contato etc.
+    // eram descartados em silêncio e o cliente ficava sem resposta. A IA
+    // recebe uma nota entre colchetes (mesmo padrão da foto que falha)
+    // e responde (ex: localização -> pede o CEP). Reação (emoji em cima
+    // de uma mensagem) continua ignorada, não pede resposta.
+    const notas = {
+      location: '[o cliente mandou uma localização no mapa, sem CEP]',
+      sticker: '[o cliente mandou uma figurinha]',
+      document: `[o cliente mandou um arquivo${msg.document?.filename ? ` (${msg.document.filename})` : ''} que você não consegue abrir por aqui]`,
+      video: '[o cliente mandou um vídeo que você não consegue assistir por aqui]',
+      contacts: '[o cliente mandou um contato de telefone]'
+    };
+    const nota = notas[msg.type] || '[o cliente mandou um tipo de mensagem que você não consegue ver por aqui]';
+    const legenda = msg.document?.caption || msg.video?.caption;
+    enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
+  }
+}
+
 // Chamado pelo POST /webhook-whatsapp (ver server.js) a cada evento que a
 // Meta entrega pro número configurado. Processa mensagem de texto, áudio e
 // imagem recebida de cliente (ignora reação, documento etc. por enquanto)
@@ -570,48 +672,8 @@ function processarWebhookRecebido(body) {
           console.log(`[whatsapp-oficial] mensagem ${msg.id} já processada (reentrega da Meta) — ignorada.`);
           continue;
         }
-        if (msg.type === 'text' && msg.text?.body) {
-          if (!handlerMensagem) continue;
-          enfileirarMensagemRecebida(telefone, msg.text.body, telefone);
-        } else if (msg.type === 'audio' && msg.audio?.id) {
-          processarAudioRecebido(telefone, msg.audio.id).catch((err) => {
-            console.error('[whatsapp-oficial] erro ao processar áudio recebido:', err.message);
-          });
-        } else if (msg.type === 'image' && msg.image?.id) {
-          processarImagemRecebida(telefone, msg.image.id, msg.image.caption).catch((err) => {
-            console.error('[whatsapp-oficial] erro ao processar imagem recebida:', err.message);
-          });
-        } else if (msg.type === 'video' && msg.video?.id) {
-          processarVideoRecebido(telefone, msg.video.id, msg.video.caption).catch((err) => {
-            console.error('[whatsapp-oficial] erro ao processar vídeo recebido:', err.message);
-          });
-        } else if (msg.type === 'document' && msg.document?.id) {
-          processarDocumentoRecebido(telefone, msg.document).catch((err) => {
-            console.error('[whatsapp-oficial] erro ao processar documento recebido:', err.message);
-          });
-        } else if (msg.type === 'button' && msg.button?.text) {
-          // Clique em botão de resposta rápida de template -- vale como texto.
-          enfileirarMensagemRecebida(telefone, msg.button.text, telefone);
-        } else if (msg.type === 'interactive') {
-          const titulo = msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title;
-          if (titulo) enfileirarMensagemRecebida(telefone, titulo, telefone);
-        } else if (msg.type !== 'reaction') {
-          // 03/12/2026: localização, figurinha, documento, vídeo, contato etc.
-          // eram descartados em silêncio e o cliente ficava sem resposta. A IA
-          // recebe uma nota entre colchetes (mesmo padrão da foto que falha)
-          // e responde (ex: localização -> pede o CEP). Reação (emoji em cima
-          // de uma mensagem) continua ignorada, não pede resposta.
-          const notas = {
-            location: '[o cliente mandou uma localização no mapa, sem CEP]',
-            sticker: '[o cliente mandou uma figurinha]',
-            document: `[o cliente mandou um arquivo${msg.document?.filename ? ` (${msg.document.filename})` : ''} que você não consegue abrir por aqui]`,
-            video: '[o cliente mandou um vídeo que você não consegue assistir por aqui]',
-            contacts: '[o cliente mandou um contato de telefone]'
-          };
-          const nota = notas[msg.type] || '[o cliente mandou um tipo de mensagem que você não consegue ver por aqui]';
-          const legenda = msg.document?.caption || msg.video?.caption;
-          enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
-        }
+        if (msg.type !== 'reaction') registrarEntrada(msg);
+        tratarMensagemRecebida(msg);
       }
     }
   }
@@ -641,7 +703,12 @@ module.exports = {
   // removida) — a API oficial não tem QR code nem "conectar"/"desconectar"
   // de verdade, é tudo configuração por variável de ambiente, então essas
   // funções viram no-op.
-  iniciarWhatsApp: async () => {},
+  iniciarWhatsApp: async (pool) => {
+    poolEntrada = pool;
+    // Espera 3 min: numa publicação o servidor antigo ainda pode estar
+    // terminando de responder, e retomar cedo demais responderia em dobro.
+    setTimeout(retomarMensagensPerdidas, 3 * 60 * 1000);
+  },
   desconectarWhatsApp: async () => {},
   getQrAtual: () => null,
   getUltimoMotivoQueda: () => null
