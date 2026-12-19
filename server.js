@@ -467,6 +467,33 @@ app.post('/api/calcular-frete', bloquearScript, freteLimiter, async (req, res) =
   }
 });
 
+// Prévia de cupom de influenciador, digitado no carrinho antes de ir pro
+// checkout -- só confere se o código existe e está ativo (mesma consulta
+// feita de verdade em /api/create-preference), sem reservar nada nem tocar
+// em pedido algum, pra poder mostrar "cupom aplicado" na hora, sem esperar
+// o redirect de pagamento. NÃO repete aqui a checagem de "já usado nesse
+// CPF" (feita só em /api/create-preference): nesse ponto do carrinho a
+// pessoa pode nem ter digitado o CPF ainda, e essa checagem reflete reserva
+// real de pedido -- fica só pro momento de fechar a compra, que é quem
+// decide de verdade. O cupom automático de 5% de boas-vindas (ver
+// create-preference) não entra aqui: esse é por e-mail, não por código
+// digitado, então não tem o que "prever" nesta tela.
+app.get('/api/cupom/:codigo', freteLimiter, async (req, res) => {
+  try {
+    if (!pool) return res.status(500).json({ error: 'Banco de dados não configurado.' });
+    const codigo = String(req.params.codigo || '').trim();
+    if (!codigo) return res.json({ valido: false });
+    const { rows } = await pool.query(
+      `SELECT 1 FROM influencer_coupons WHERE UPPER(code) = UPPER($1) AND active = true LIMIT 1`,
+      [codigo]
+    );
+    res.json(rows.length ? { valido: true, descontoPercent: 5 } : { valido: false });
+  } catch (err) {
+    console.error('Erro ao validar cupom:', err.message);
+    res.status(500).json({ error: 'Não foi possível verificar o cupom agora.' });
+  }
+});
+
 // Validação padrão de CPF (dígitos verificadores) — recusa também sequências
 // óbvias tipo "00000000000". Garante um documento de verdade antes de
 // salvar: é o CPF do destinatário que a Melhor Envio exige pra emitir a
