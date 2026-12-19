@@ -637,6 +637,34 @@ function tratarMensagemRecebida(msg) {
   }
 }
 
+// Guarda se a mensagem chegou e se foi lida (19/12/2026). Os avisos da Meta
+// podem vir fora de ordem ou repetidos: cada data só é gravada uma vez, e
+// "lida" também vale como "entregue". Quem desliga a confirmação de leitura
+// no celular nunca gera o aviso de lida.
+async function registrarStatusEnvio(status) {
+  if (!poolEntrada || !status?.id || !['delivered', 'read', 'failed'].includes(status.status)) return;
+  const segundos = Number(status.timestamp);
+  const quando = Number.isFinite(segundos) && segundos > 0 ? new Date(segundos * 1000) : new Date();
+  const lido = status.status === 'read' ? quando : null;
+  const falhou = status.status === 'failed' ? quando : null;
+  const entregue = falhou ? null : quando;
+  const erro = falhou ? `#${status.errors?.[0]?.code || '?'} ${status.errors?.[0]?.title || status.errors?.[0]?.message || ''}`.trim().slice(0, 300) : null;
+  try {
+    await poolEntrada.query(
+      `INSERT INTO whatsapp_status_envio (msg_id, entregue_em, lido_em, falhou_em, erro)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (msg_id) DO UPDATE SET
+         entregue_em = COALESCE(whatsapp_status_envio.entregue_em, EXCLUDED.entregue_em),
+         lido_em = COALESCE(whatsapp_status_envio.lido_em, EXCLUDED.lido_em),
+         falhou_em = COALESCE(whatsapp_status_envio.falhou_em, EXCLUDED.falhou_em),
+         erro = COALESCE(whatsapp_status_envio.erro, EXCLUDED.erro)`,
+      [status.id, entregue, lido, falhou, erro]
+    );
+  } catch (err) {
+    console.error('[whatsapp-oficial] não consegui guardar o status de envio:', err.message);
+  }
+}
+
 // Chamado pelo POST /webhook-whatsapp (ver server.js) a cada evento que a
 // Meta entrega pro número configurado. Processa mensagem de texto, áudio e
 // imagem recebida de cliente (ignora reação, documento etc. por enquanto)
@@ -650,6 +678,7 @@ function processarWebhookRecebido(body) {
       const valor = mudanca.value;
 
       for (const status of valor?.statuses || []) {
+        registrarStatusEnvio(status);
         if (status.status === 'failed') {
           const erro = status.errors?.[0];
           console.error(`[whatsapp-oficial] ENTREGA FALHOU pra ${status.recipient_id}: (#${erro?.code}) ${erro?.title || erro?.message || 'sem detalhe'}`);

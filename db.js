@@ -83,6 +83,8 @@ async function initDb() {
   // aprovado, cancelado etc.) antes da próxima rodada.
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_cobranca_contagem INTEGER DEFAULT 0;`);
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_cobranca_enviado_em TIMESTAMPTZ;`);
+  // Código de rastreio que o cliente já recebeu no WhatsApp (ver avisarEnvioWhatsApp).
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_envio_codigo TEXT;`);
   // Qual transportadora/modalidade a Melhor Envio escolheu como mais barata
   // pra esse pedido — sem isso, na hora de gerar a etiqueta de verdade era
   // preciso recalcular o frete manualmente só pra descobrir qual usar.
@@ -336,6 +338,21 @@ async function initDb() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_mensagens_phone ON whatsapp_mensagens (phone, created_at);`);
+  // 19/12/2026: acompanhar se a mensagem automática chegou e foi lida. A Meta
+  // avisa pelo id da mensagem (wamid), às vezes antes de a gente terminar de
+  // gravar a conversa — por isso o status fica em tabela própria, ligada pelo id.
+  await pool.query(`ALTER TABLE whatsapp_mensagens ADD COLUMN IF NOT EXISTS wamid TEXT;`);
+  await pool.query(`ALTER TABLE whatsapp_mensagens ADD COLUMN IF NOT EXISTS template_nome TEXT;`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_status_envio (
+      msg_id TEXT PRIMARY KEY,
+      entregue_em TIMESTAMPTZ,
+      lido_em TIMESTAMPTZ,
+      falhou_em TIMESTAMPTZ,
+      erro TEXT,
+      criado_em TIMESTAMPTZ DEFAULT now()
+    );
+  `);
   // 18/12/2026: fotos que o cliente manda (reclamação, produto com
   // problema, comprovante) ficam guardadas pra o dono e o João verem na
   // conversa do painel — antes só ficava escrito "[foto enviada]".
