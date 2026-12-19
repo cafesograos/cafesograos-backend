@@ -75,7 +75,7 @@ const PRODUCTS = [
     descricao_es: 'Vaso Café Só Grãos, 350ml — práctico para llevar tu café a cualquier lugar. Vendido por separado, 1 unidad.',
     descricao_fr: 'Tasse Café Só Grãos, 350ml — pratique pour emporter votre café partout. Vendue à l\'unité.',
     descricao_zh: 'Café Só Grãos杯子，350ml，方便随时随地享用咖啡。单独销售，1个。',
-    preco: 25.99,
+    preco: 19.99,
     precoOriginal: 34.99,
     categorias: ['acessorios'],
     pesoGramas: 30,
