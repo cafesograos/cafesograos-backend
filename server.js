@@ -2993,11 +2993,13 @@ async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero
 
 // ---- Página finalizar.html do site (pedido feito pela IA no WhatsApp) ----
 const PADRAO_FINALIZAR_TOKEN = /^[\w-]{24}$/;
+// 15 dias: precisa passar do último lembrete de pagamento, que sai uns 8 dias
+// depois do pedido (ver processarFilaCobrancaPagamentoPendente).
 async function pedidoParaFinalizar(token) {
   if (!pool || !PADRAO_FINALIZAR_TOKEN.test(String(token || ''))) return null;
   const { rows } = await pool.query(
     `SELECT id, status, customer_name, customer_cpf, items, shipping_cost, total, link_pagamento FROM orders
-     WHERE finalizar_token = $1 AND created_at > now() - interval '7 days'`,
+     WHERE finalizar_token = $1 AND created_at > now() - interval '15 days'`,
     [token]
   );
   return rows[0] || null;
