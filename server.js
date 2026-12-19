@@ -856,7 +856,7 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       const telefoneDigitsCadastro = String(cliente.telefone || '').replace(/\D/g, '');
       if (pool && telefoneDigitsCadastro.length >= 10) {
         const { rows: cadastroPopup } = await pool.query(
-          `SELECT 1 FROM leads WHERE cadastro_popup = true AND regexp_replace(phone, '\\D', '', 'g') = $1 LIMIT 1`,
+          `SELECT 1 FROM leads WHERE cadastro_popup = true AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = RIGHT($1, 11) LIMIT 1`,
           [telefoneDigitsCadastro]
         );
         if (cadastroPopup.length > 0) brindeQuantidade = 2;
@@ -1805,9 +1805,30 @@ function escapeHtml(value) {
 // 18/12/2026: nome do cadastro vem de todo jeito ("LUCINEIA", "K A Z U H I T O",
 // "Na", endereço no campo do nome) e ia assim pra mensagem. Arruma a
 // maiúscula e, se não parecer nome, usa "cliente".
+// Sem nome conhecido: todos os modelos de cliente começam com "Oi {{nome}}", e
+// "Oi Cliente!" soa a robô. Com isso vira "Oi oi!" / "Oi oi, tudo bem?".
+const SEM_NOME = 'oi';
+
+// Nome de quem está na conversa, pelo cadastro ou pelo pedido mais recente.
+// Compara os 11 últimos dígitos: a conversa vem com 55 e o cadastro quase
+// sempre sem (antes comparava o número inteiro e quase nunca achava).
+async function nomeDoTelefone(telefone) {
+  const digitos = String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (digitos.length < 10) return '';
+  const { rows } = await pool.query(
+    `SELECT nome FROM (
+       SELECT name AS nome, created_at, 1 AS ordem FROM leads WHERE RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = $1
+       UNION ALL
+       SELECT customer_name, created_at, 2 FROM orders WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1
+     ) n WHERE COALESCE(TRIM(nome), '') <> '' ORDER BY ordem, created_at DESC`,
+    [digitos]
+  );
+  return rows.map((r) => r.nome).find((n) => nomeParaMensagem(n) !== SEM_NOME) || '';
+}
+
 function nomeParaMensagem(nome) {
   const primeiro = String(nome || '').trim().split(/\s+/)[0] || '';
-  if (primeiro.length < 3 || !/^[\p{L}'’-]+$/u.test(primeiro)) return 'cliente';
+  if (primeiro.length < 3 || /^cliente$/i.test(primeiro) || !/^[\p{L}'’-]+$/u.test(primeiro)) return SEM_NOME;
   return primeiro.charAt(0).toLocaleUpperCase('pt-BR') + primeiro.slice(1).toLocaleLowerCase('pt-BR');
 }
 
@@ -5808,12 +5829,7 @@ async function processarFilaFollowUpInteresse() {
         } else if (await estaDescadastradoWhatsApp(telefone)) {
           console.log(`Follow-up de interesse pulado pro telefone ${telefone} — telefone pediu "SAIR" antes.`);
         } else {
-          const { rows: leadRows } = await pool.query(
-            `SELECT name FROM leads WHERE regexp_replace(phone, '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') LIMIT 1`,
-            [telefone]
-          );
-          const primeiroNome = String(leadRows[0]?.name || '').trim().split(' ')[0];
-          const nomeFormatado = primeiroNome || 'cliente';
+          const nomeFormatado = await nomeDoTelefone(telefone);
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.followup_interesse, {
             nome_cliente: nomeFormatado,
             produto_interesse: followup.produto_interesse || 'o café que vocês conversaram'
@@ -5873,6 +5889,9 @@ async function motivoParaNaoRetomarConversa(phone) {
   const texto = String(ultimaCliente[0]?.content || '').trim();
   if (!texto) return 'nunca escreveu';
   if (pareceMensagemDeRobo(texto)) return 'parece robô de outra empresa';
+  // Só mandou algo que a API não mostra (figurinha, enquete...), sem escrever
+  // nada: não existe conversa pra retomar.
+  if (/^\[o cliente mandou um tipo de mensagem que você não consegue ver por aqui\]$/.test(texto)) return 'última mensagem não era legível';
   if (texto.length <= 60 && PADRAO_DESPEDIDA.test(texto.normalize('NFC'))) return 'já tinha se despedido';
   return null;
 }
@@ -5922,12 +5941,7 @@ async function processarFilaRetomarConversaWhatsApp() {
           console.log(`Retomada de conversa pulada pra ${phone} — ${motivoPular}.`);
           continue;
         }
-        const { rows: leadRows } = await pool.query(
-          `SELECT name FROM leads WHERE regexp_replace(phone, '\\D', '', 'g') = regexp_replace($1, '\\D', '', 'g') LIMIT 1`,
-          [phone]
-        );
-        const primeiroNome = String(leadRows[0]?.name || '').trim().split(' ')[0];
-        const nomeFormatado = primeiroNome || 'cliente';
+        const nomeFormatado = await nomeDoTelefone(phone);
         // Na fila do telefone do cliente — ele está quieto desde ontem, mas
         // nada impede que mande mensagem bem na hora que esse envio roda
         // (ver executarEmFilaPorTelefone em whatsapp-oficial.js). Template,
