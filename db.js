@@ -353,6 +353,14 @@ async function initDb() {
       criado_em TIMESTAMPTZ DEFAULT now()
     );
   `);
+  // 21/12/2026: o dono marca uma reclamação como resolvida (por telefone).
+  // Vale pros avisos até aquela hora; se chegar aviso novo, o caso reabre.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_reclamacoes_resolvidas (
+      telefone TEXT PRIMARY KEY,
+      resolvido_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
   // 18/12/2026: fotos que o cliente manda (reclamação, produto com
   // problema, comprovante) ficam guardadas pra o dono e o João verem na
   // conversa do painel — antes só ficava escrito "[foto enviada]".

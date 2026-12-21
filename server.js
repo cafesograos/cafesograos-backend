@@ -5409,6 +5409,13 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
     if (!porTelefone.has(tel)) porTelefone.set(tel, { tel, casos: [] });
     porTelefone.get(tel).casos.push(r);
   }
+  const { rows: resolvidosRows } = await pool.query('SELECT telefone, resolvido_em FROM whatsapp_reclamacoes_resolvidas');
+  const resolvidos = new Map(resolvidosRows.map((r) => [r.telefone, r.resolvido_em]));
+  // Resolvido só se a marcação é depois do aviso mais novo (aviso novo reabre).
+  const resolvidoEm = (g) => {
+    const em = resolvidos.get(g.tel);
+    return em && new Date(em) >= new Date(g.casos[0].created_at) ? em : null;
+  };
   const grupos = [...porTelefone.values()];
   const finais = grupos.map((g) => g.tel.slice(-11)).filter(Boolean);
   const nomes = new Map();
@@ -5423,7 +5430,11 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
     <a href="/admin/whatsapp/conversas" style="display:inline-block;margin-bottom:14px;">← Conversas</a>
     <h1>Reclamações e casos passados adiante</h1>
     <p class="pedido-detalhe" style="margin-bottom:14px;">Tudo fica guardado (conversa, fotos e vídeos) e vai no backup diário criptografado. Abra o dossiê e use "Imprimir / salvar em PDF" pra ter uma cópia.</p>
-    ${grupos.length === 0 ? '<p>Nenhum caso ainda.</p>' : grupos.map((g) => {
+    ${grupos.length === 0 ? '<p>Nenhum caso ainda.</p>' : ''}
+    ${(() => {
+      const abertos = grupos.filter((g) => !resolvidoEm(g));
+      const fechados = grupos.filter((g) => resolvidoEm(g));
+      const cartao = (g) => {
       const [ultimo, ...anteriores] = g.casos;
       const para = [...new Set(g.casos.map((c) => c.tipo))].join(' e ');
       const nome = nomes.get(g.tel.slice(-11));
@@ -5434,11 +5445,42 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
         ${anteriores.length ? `<details style="margin:6px 0;"><summary class="pedido-detalhe" style="cursor:pointer;">Ver ${anteriores.length === 1 ? 'o aviso anterior' : `os ${anteriores.length} avisos anteriores`}</summary>
           ${anteriores.map((c) => `<div style="margin:6px 0 0 10px;"><span class="pedido-detalhe">${escapeHtml(fmt(c.created_at))} · para ${escapeHtml(c.tipo)}:</span> ${escapeHtml(String(c.motivo || '').slice(0, 400))}</div>`).join('')}
         </details>` : ''}
-        <a href="/admin/whatsapp/conversas/${escapeHtml(g.tel)}">Conversa</a> · <a href="/admin/whatsapp/dossie/${escapeHtml(g.tel)}" target="_blank" rel="noopener noreferrer">Dossiê (PDF)</a>
+        ${resolvidoEm(g) ? `<div class="pedido-detalhe" style="margin:6px 0;">✓ Resolvido em ${escapeHtml(fmt(resolvidoEm(g)))}</div>` : ''}
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;">
+          <span><a href="/admin/whatsapp/conversas/${escapeHtml(g.tel)}">Conversa</a> · <a href="/admin/whatsapp/dossie/${escapeHtml(g.tel)}" target="_blank" rel="noopener noreferrer">Dossiê (PDF)</a></span>
+          ${g.tel ? `<form method="POST" action="/admin/whatsapp/reclamacoes/${escapeHtml(g.tel)}/${resolvidoEm(g) ? 'reabrir' : 'resolver'}" style="margin:0;">
+            <button type="submit" class="btn-mini ${resolvidoEm(g) ? '' : 'btn-mini-primary'}">${resolvidoEm(g) ? 'Reabrir' : '✓ Resolvido'}</button>
+          </form>` : ''}
+        </div>
       </div>`;
-    }).join('')}
+      };
+      return `${abertos.length ? abertos.map(cartao).join('') : (grupos.length ? '<p>Nenhum caso em aberto. 🎉</p>' : '')}
+        ${fechados.length ? `<h2 style="margin-top:24px;">Resolvidos (${fechados.length})</h2><div style="opacity:.7;">${fechados.map(cartao).join('')}</div>` : ''}`;
+    })()}
   `;
   res.send(adminLayout({ title: 'Reclamações', ativo: 'whatsapp', body }));
+}));
+
+app.post('/admin/whatsapp/reclamacoes/:phone/resolver', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).send('Telefone inválido.');
+  await pool.query(
+    `INSERT INTO whatsapp_reclamacoes_resolvidas (telefone, resolvido_em) VALUES ($1, now())
+     ON CONFLICT (telefone) DO UPDATE SET resolvido_em = now()`,
+    [phone]
+  );
+  logAdminAcao(req, 'reclamacao_resolvida', phone);
+  res.redirect('/admin/whatsapp/reclamacoes');
+}));
+
+app.post('/admin/whatsapp/reclamacoes/:phone/reabrir', requireAdmin, asyncHandler(async (req, res) => {
+  if (!pool) return res.status(500).send('Banco de dados não configurado.');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).send('Telefone inválido.');
+  await pool.query('DELETE FROM whatsapp_reclamacoes_resolvidas WHERE telefone = $1', [phone]);
+  logAdminAcao(req, 'reclamacao_reaberta', phone);
+  res.redirect('/admin/whatsapp/reclamacoes');
 }));
 
 app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, res) => {
