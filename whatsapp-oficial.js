@@ -631,10 +631,33 @@ function tratarMensagemRecebida(msg) {
       video: '[o cliente mandou um vídeo que você não consegue assistir por aqui]',
       contacts: '[o cliente mandou um contato de telefone]'
     };
-    const nota = notas[msg.type] || '[o cliente mandou um tipo de mensagem que você não consegue ver por aqui]';
+    // 21/12/2026: guarda o tipo que veio (e o motivo da Meta, quando ela não
+    // entrega o conteúdo), pra dar pra saber depois o que o cliente mandou.
+    const nota = notas[msg.type] || `[o cliente mandou um tipo de mensagem que você não consegue ver por aqui${descreverTipoIlegivel(msg)}]`;
     const legenda = msg.document?.caption || msg.video?.caption;
     enfileirarMensagemRecebida(telefone, legenda ? `${legenda}\n${nota}` : nota, telefone);
   }
+}
+
+// Nome em português do tipo de mensagem que a API não mostra. Quando a Meta
+// manda "unsupported", o motivo vem em errors[0] (ex: "ver uma vez", enquete).
+const NOMES_TIPOS_ILEGIVEIS = {
+  unsupported: 'não suportado pela Meta',
+  poll: 'enquete',
+  order: 'pedido do catálogo',
+  system: 'aviso do sistema',
+  ephemeral: 'mensagem temporária',
+  request_welcome: 'abertura de conversa',
+  interactive: 'botão ou lista sem texto'
+};
+function descreverTipoIlegivel(msg) {
+  const tipo = String(msg?.type || '').slice(0, 40);
+  if (!tipo) return '';
+  const nome = NOMES_TIPOS_ILEGIVEIS[tipo] || tipo;
+  const e = msg.errors?.[0];
+  const motivo = e ? [e.error_data?.details, e.title, e.message].find((x) => x && String(x).trim()) : '';
+  const extra = motivo ? `: ${String(motivo).replace(/[\[\]\n]/g, ' ').trim().slice(0, 120)}` : '';
+  return ` — tipo: ${nome}${e?.code ? ` #${e.code}` : ''}${extra}`;
 }
 
 // Guarda se a mensagem chegou e se foi lida (19/12/2026). Os avisos da Meta

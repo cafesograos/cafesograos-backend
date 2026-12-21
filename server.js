@@ -6113,7 +6113,7 @@ async function motivoParaNaoRetomarConversa(phone) {
   if (pareceMensagemDeRobo(texto)) return 'parece robô de outra empresa';
   // Só mandou algo que a API não mostra (figurinha, enquete...), sem escrever
   // nada: não existe conversa pra retomar.
-  if (/^\[o cliente mandou um tipo de mensagem que você não consegue ver por aqui\]$/.test(texto)) return 'última mensagem não era legível';
+  if (/^\[o cliente mandou um tipo de mensagem que você não consegue ver por aqui( — tipo: [^\]]*)?\]$/.test(texto)) return 'última mensagem não era legível';
   if (texto.length <= 60 && PADRAO_DESPEDIDA.test(texto.normalize('NFC'))) return 'já tinha se despedido';
   return null;
 }
