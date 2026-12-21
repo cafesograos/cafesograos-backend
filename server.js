@@ -5401,16 +5401,40 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
       SELECT telefone_cliente, 'João (troca/devolução)' AS tipo, motivo, created_at FROM whatsapp_trocas_devolucoes
     ) c ORDER BY created_at DESC LIMIT 300`);
   const fmt = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  // 21/12/2026, pedido do dono: um cartão por telefone (o mais recente em
+  // cima), com o aviso mais novo à vista e os anteriores recolhidos.
+  const porTelefone = new Map();
+  for (const r of rows) {
+    const tel = String(r.telefone_cliente || '').replace(/\D/g, '');
+    if (!porTelefone.has(tel)) porTelefone.set(tel, { tel, casos: [] });
+    porTelefone.get(tel).casos.push(r);
+  }
+  const grupos = [...porTelefone.values()];
+  const finais = grupos.map((g) => g.tel.slice(-11)).filter(Boolean);
+  const nomes = new Map();
+  if (finais.length) {
+    const { rows: leadRows } = await pool.query(
+      `SELECT DISTINCT ON (RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11)) RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) AS fim, name
+         FROM leads WHERE phone <> '' AND COALESCE(name, '') <> '' AND RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11) = ANY($1)
+        ORDER BY RIGHT(regexp_replace(phone, '\\D', '', 'g'), 11), created_at DESC`, [finais]);
+    for (const l of leadRows) nomes.set(l.fim, l.name);
+  }
   const body = `
     <a href="/admin/whatsapp/conversas" style="display:inline-block;margin-bottom:14px;">← Conversas</a>
     <h1>Reclamações e casos passados adiante</h1>
     <p class="pedido-detalhe" style="margin-bottom:14px;">Tudo fica guardado (conversa, fotos e vídeos) e vai no backup diário criptografado. Abra o dossiê e use "Imprimir / salvar em PDF" pra ter uma cópia.</p>
-    ${rows.length === 0 ? '<p>Nenhum caso ainda.</p>' : rows.map((r) => {
-      const tel = String(r.telefone_cliente || '').replace(/\D/g, '');
+    ${grupos.length === 0 ? '<p>Nenhum caso ainda.</p>' : grupos.map((g) => {
+      const [ultimo, ...anteriores] = g.casos;
+      const para = [...new Set(g.casos.map((c) => c.tipo))].join(' e ');
+      const nome = nomes.get(g.tel.slice(-11));
       return `<div class="card" style="margin-bottom:10px;padding:12px;">
-        <div class="pedido-detalhe">${escapeHtml(fmt(r.created_at))} · para ${escapeHtml(r.tipo)} · ${escapeHtml(tel)}</div>
-        <div style="margin:6px 0;">${escapeHtml(String(r.motivo || '').slice(0, 400))}</div>
-        <a href="/admin/whatsapp/conversas/${escapeHtml(tel)}">Conversa</a> · <a href="/admin/whatsapp/dossie/${escapeHtml(tel)}" target="_blank" rel="noopener noreferrer">Dossiê (PDF)</a>
+        <div style="font-weight:600;">${nome ? `${escapeHtml(nome)} · ` : ''}${escapeHtml(g.tel)}</div>
+        <div class="pedido-detalhe">${g.casos.length} aviso${g.casos.length === 1 ? '' : 's'} · para ${escapeHtml(para)} · ${g.casos.length === 1 ? escapeHtml(fmt(ultimo.created_at)) : `de ${escapeHtml(fmt(g.casos[g.casos.length - 1].created_at))} a ${escapeHtml(fmt(ultimo.created_at))}`}</div>
+        <div style="margin:6px 0;"><span class="pedido-detalhe">Mais recente (${escapeHtml(fmt(ultimo.created_at))}):</span> ${escapeHtml(String(ultimo.motivo || '').slice(0, 400))}</div>
+        ${anteriores.length ? `<details style="margin:6px 0;"><summary class="pedido-detalhe" style="cursor:pointer;">Ver ${anteriores.length === 1 ? 'o aviso anterior' : `os ${anteriores.length} avisos anteriores`}</summary>
+          ${anteriores.map((c) => `<div style="margin:6px 0 0 10px;"><span class="pedido-detalhe">${escapeHtml(fmt(c.created_at))} · para ${escapeHtml(c.tipo)}:</span> ${escapeHtml(String(c.motivo || '').slice(0, 400))}</div>`).join('')}
+        </details>` : ''}
+        <a href="/admin/whatsapp/conversas/${escapeHtml(g.tel)}">Conversa</a> · <a href="/admin/whatsapp/dossie/${escapeHtml(g.tel)}" target="_blank" rel="noopener noreferrer">Dossiê (PDF)</a>
       </div>`;
     }).join('')}
   `;
