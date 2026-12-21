@@ -51,6 +51,14 @@ async function getServicosHabilitados(token) {
     const lista = await res.json();
     const ids = lista
       .filter((s) => s.status === 'available' && s.company?.status === 'available')
+      // iMile exige um campo "agency" (id da agência de postagem) que a
+      // Melhor Envio não documenta como obrigatório pra essa transportadora,
+      // mas recusa a inserção no carrinho sem ele (visto na prática, pedido
+      // #114 — "O campo agência é obrigatório"). Sem suporte a esse campo
+      // (não há endpoint documentado pra listar os ids de agência válidos),
+      // deixar ela cotável só pra travar toda vez que sair mais barata que
+      // as outras. Exclui da cotação até alguém implementar isso de verdade.
+      .filter((s) => !/imile/i.test(s.company?.name || ''))
       .map((s) => s.id);
     if (ids.length === 0) throw new Error('lista de serviços veio vazia');
     servicosCache = ids.join(',');
