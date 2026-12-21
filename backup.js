@@ -6,38 +6,30 @@ const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const NOTIFY_EMAIL = process.env.NOTIFY_EMAIL || 'alberto.adm@cafesograos.com';
 const BACKUP_ENCRYPTION_KEY = process.env.BACKUP_ENCRYPTION_KEY;
 
-// Tabelas com dado de negócio (pedidos, avaliações, cupons, leads, contatos
-// já identificados pelo WhatsApp). Fora melhorenvio_tokens de propósito: é
-// credencial, não dado — se precisar, se reobtém reautorizando o OAuth, e
-// não faz sentido mandar por e-mail.
-const TABELAS_BACKUP = ['orders', 'reviews', 'discounts', 'leads', 'clientes_conhecidos'];
+// 21/12/2026 (ensaio do backup): antes ia uma lista fixa de 5 tabelas e
+// ficavam de fora as conversas completas, os textos do painel, quem pediu pra
+// não receber mensagem, consentimentos, carrinhos etc. Agora vai TODA tabela
+// do banco, menos as desta lista — tabela nova entra sozinha.
+//  - melhorenvio_tokens e whatsapp_auth: credencial, não dado (se perder,
+//    reautoriza); não faz sentido mandar por e-mail.
+//  - whatsapp_midias: fotos/vídeos, vão em e-mails separados (ver
+//    enviarMidiasDeReclamacao) pra não estourar o limite do e-mail.
+//  - whatsapp_entrada: fila de mensagens recebidas ainda não respondidas. Se
+//    voltasse num banco restaurado, a IA responderia de novo mensagens velhas.
+const FORA_DO_BACKUP = ['melhorenvio_tokens', 'whatsapp_auth', 'whatsapp_midias', 'whatsapp_entrada'];
 
 const TELEFONES_COM_CASO = 'SELECT telefone_cliente FROM whatsapp_escalacoes UNION SELECT telefone_cliente FROM whatsapp_trocas_devolucoes';
 
 async function gerarBackupJson(pool) {
+  const { rows: lista } = await pool.query(
+    `SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`
+  );
   const tabelas = {};
-  for (const tabela of TABELAS_BACKUP) {
-    const { rows } = await pool.query(`SELECT * FROM ${tabela}`);
+  for (const { table_name: tabela } of lista) {
+    if (FORA_DO_BACKUP.includes(tabela)) continue;
+    const { rows } = await pool.query(`SELECT * FROM "${tabela}"`);
     tabelas[tabela] = rows;
-  }
-  // Fotos, vídeos e áudios vão em e-mails separados (ver
-  // enviarMidiasDeReclamacao): juntos aqui, estourariam o limite de tamanho
-  // do e-mail e derrubariam o backup inteiro, pedidos incluídos.
-  // 18/12/2026, pedido do dono: toda reclamação precisa ter cópia das
-  // conversas e das fotos/vídeos, pra a loja se defender se houver processo.
-  // Entra no backup criptografado tudo de quem já teve caso passado pro
-  // Alberto (whatsapp_escalacoes) ou pro João (whatsapp_trocas_devolucoes).
-  try {
-    const [esc, trocas, msgs] = await Promise.all([
-      pool.query(`SELECT * FROM whatsapp_escalacoes ORDER BY id`),
-      pool.query(`SELECT * FROM whatsapp_trocas_devolucoes ORDER BY id`),
-      pool.query(`SELECT * FROM whatsapp_mensagens WHERE phone IN (${TELEFONES_COM_CASO}) ORDER BY id`)
-    ]);
-    tabelas.whatsapp_escalacoes = esc.rows;
-    tabelas.whatsapp_trocas_devolucoes = trocas.rows;
-    tabelas.whatsapp_mensagens_reclamacoes = msgs.rows;
-  } catch (err) {
-    console.error('Backup: não consegui incluir as conversas de reclamação:', err.message);
   }
   return { geradoEm: new Date().toISOString(), tabelas };
 }
@@ -78,7 +70,7 @@ async function enviarBackupPorEmail(pool) {
     const resultado = await enviarEmail({
       to: NOTIFY_EMAIL,
       subject: `Backup diário do banco — ${dataArquivo}`,
-      html: `<p>Backup automático do banco de dados (${Object.keys(backup.tabelas).join(', ')}), ${totalLinhas} linhas no total. Inclui as conversas de todas as reclamações do WhatsApp; fotos, vídeos e áudios delas vão em e-mails separados.</p><p>Anexo criptografado (AES-256-GCM) — a chave está só na variável <code>BACKUP_ENCRYPTION_KEY</code> do Railway, nunca neste e-mail. Pra abrir, use <code>decrypt-backup.js</code> no repositório do backend.</p>`,
+      html: `<p>Backup automático do banco de dados (${Object.keys(backup.tabelas).join(', ')}), ${totalLinhas} linhas no total. Inclui todas as conversas do WhatsApp; fotos, vídeos e áudios de reclamações vão em e-mails separados. Pra restaurar num banco vazio, use <code>restaurar-backup.js</code>.</p><p>Anexo criptografado (AES-256-GCM) — a chave está só na variável <code>BACKUP_ENCRYPTION_KEY</code> do Railway, nunca neste e-mail. Pra abrir, use <code>decrypt-backup.js</code> no repositório do backend.</p>`,
       attachments: [{
         filename: `backup-cafesograos-${dataArquivo}.json.gz.enc`,
         content: conteudoCifrado.toString('base64')
