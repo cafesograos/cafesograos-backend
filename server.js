@@ -3615,6 +3615,7 @@ const FRETE_ERRO_MSG = {
   sem_cpf: 'Esse pedido não tem CPF salvo (feito antes dessa funcionalidade existir) — não dá pra automatizar, precisa comprar a etiqueta direto no painel da Melhor Envio.',
   sem_telefone: 'Esse pedido não tem telefone do cliente salvo — a Melhor Envio pode recusar sem um contato do destinatário. Confirme o telefone com o cliente antes, ou compre a etiqueta direto no painel da Melhor Envio.',
   nao_no_carrinho: 'Esse pedido ainda não foi inserido no carrinho da Melhor Envio.',
+  nada_pra_trocar: 'Esse pedido ainda não tem transportadora cotada — não tem o que trocar.',
   ja_tem_rastreio: 'Esse pedido já tem código de rastreio.',
   sem_codigo_rastreio: 'Pagamento e etiqueta gerados, mas não veio o código de rastreio na resposta — confira direto no painel da Melhor Envio e cole o código manualmente aqui.',
   sem_link_impressao: 'Não veio um link de impressão na resposta da Melhor Envio.',
@@ -3833,6 +3834,9 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
               <form method="POST" action="${urlBase}/${o.id}/frete/carrinho" onsubmit="this.querySelector('button').disabled=true;">
                 <button type="submit" class="btn-mini btn-mini-primary">1. Inserir no carrinho (Melhor Envio)</button>
               </form>
+              <form method="POST" action="${urlBase}/${o.id}/frete/trocar" onsubmit="this.querySelector('button').disabled=true; return confirm('Remove a transportadora cotada pra esse pedido, pra poder recotar com outra. Use se \\'Inserir no carrinho\\' continuar recusando. Confirma?');">
+                <button type="submit" class="btn-mini btn-mini-danger">Trocar transportadora</button>
+              </form>
             `
           ) : `
             <span class="selo">📥 No carrinho da Melhor Envio (id ${escapeHtml(o.melhorenvio_order_id)})</span>
@@ -3881,6 +3885,8 @@ async function renderizarPedidos(req, res, { urlBase, layout, mostrarTotal, ocul
     // ocultarFrete também esconde transportadora/custo no corpo do card pro
     // vendedor (ver linha do "Frete" acima) — não pode vazar aqui no aviso.
     avisoFrete = `<p class="aviso-frete aviso-frete-ok">Frete recotado${(!ocultarFrete && pedidoRecotado?.shipping_carrier) ? ` — transportadora: ${escapeHtml(pedidoRecotado.shipping_carrier)}` : ''}! Já pode inserir no carrinho da Melhor Envio.</p>`;
+  } else if (req.query.frete_ok === 'trocado') {
+    avisoFrete = `<p class="aviso-frete aviso-frete-ok">Transportadora removida. Clique em "Recotar frete" pra buscar uma nova.</p>`;
   } else if (req.query.frete_ok === 'pago') {
     const pedidoPago = rows.find((o) => String(o.id) === String(req.query.id));
     avisoFrete = `<p class="aviso-frete aviso-frete-ok">Etiqueta paga e gerada${pedidoPago?.tracking_code ? `! Código de rastreio ${escapeHtml(pedidoPago.tracking_code)}` : ''} — e-mail de envio disparado pro cliente.</p>`;
@@ -4055,6 +4061,53 @@ function handlerFreteRecotar(urlBase) {
 }
 app.post('/admin/pedidos/:id/frete/recotar', requireAdmin, handlerFreteRecotar('/admin/pedidos'));
 app.post('/vendedor/pedidos/:id/frete/recotar', requireVendedor, handlerFreteRecotar('/vendedor/pedidos'));
+
+// Troca a transportadora já cotada de um pedido: limpa o serviço salvo pra
+// "Recotar frete" voltar a aparecer no lugar de "Inserir no carrinho". Existe
+// porque uma transportadora cotada pode ficar inválida depois do fato (ex.:
+// pedido #114, cotado com a IMile antes dela ser excluída da cotação em
+// getServicosHabilitados por exigir um campo que não implementamos — ver
+// shipping.js) e, sem isso, o botão "Inserir no carrinho" ficava preso
+// tentando pra sempre a mesma transportadora quebrada, sem nenhum jeito de
+// pedir uma cotação nova pelo próprio painel.
+function handlerFreteTrocar(urlBase) {
+  return asyncHandler(async (req, res) => {
+    if (!pool) return res.status(500).send('Banco de dados não configurado.');
+    const { rows } = await pool.query('SELECT * FROM orders WHERE id = $1', [req.params.id]);
+    const order = rows[0];
+    if (!order) return res.redirect(urlBase);
+
+    try {
+      if (order.status !== 'approved' || order.tracking_code) {
+        throw new Error('pedido_mudou');
+      }
+      if (order.shipping_origem === 'retirada') {
+        throw new Error('eh_retirada');
+      }
+      if (order.melhorenvio_order_id) {
+        throw new Error('ja_no_carrinho');
+      }
+      if (!order.shipping_service_id) {
+        throw new Error('nada_pra_trocar');
+      }
+      const { rowCount } = await pool.query(
+        'UPDATE orders SET shipping_carrier = NULL, shipping_service_id = NULL, shipping_origem = NULL WHERE id = $1 AND melhorenvio_order_id IS NULL',
+        [order.id]
+      );
+      if (rowCount === 0) {
+        throw new Error('ja_no_carrinho');
+      }
+      logAdminAcao(req, 'frete_trocado', `pedido #${order.id} → transportadora cotada (${order.shipping_carrier || 'desconhecida'}) removida pra recotar`);
+      res.redirect(`${urlBase}?frete_ok=trocado`);
+    } catch (err) {
+      console.error(`Erro ao trocar transportadora do pedido #${order.id}:`, err.message);
+      const codigo = FRETE_ERRO_MSG[err.message] ? err.message : 'api_recusou';
+      res.redirect(`${urlBase}?frete_erro=${codigo}`);
+    }
+  });
+}
+app.post('/admin/pedidos/:id/frete/trocar', requireAdmin, handlerFreteTrocar('/admin/pedidos'));
+app.post('/vendedor/pedidos/:id/frete/trocar', requireVendedor, handlerFreteTrocar('/vendedor/pedidos'));
 
 function handlerFreteCarrinho(urlBase) {
   return asyncHandler(async (req, res) => {
