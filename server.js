@@ -1178,7 +1178,7 @@ async function atualizarStatusPedido(preferenceId, novoStatus, paymentId) {
           console.log(`[WhatsApp] Confirmação do pedido #${order.id} não enviada — canal ${order.canal_venda || '?'} sem autorização de WhatsApp.`);
         }
         if (podeConfirmar) {
-          const primeiroNomeOrder = order.customer_name ? String(order.customer_name).trim().split(' ')[0] : 'cliente';
+          const primeiroNomeOrder = order.customer_name ? String(order.customer_name).trim() : '';
           await enviarTemplateWhatsApp(telefoneOrder, WHATSAPP_TEMPLATES.confirmacao_compra, { nome_cliente: primeiroNomeOrder, numero_pedido: order.id });
         }
       }
@@ -1853,14 +1853,58 @@ async function nomeDoTelefone(telefone) {
   return rows.map((r) => r.nome).find((n) => nomeParaMensagem(n) !== SEM_NOME) || '';
 }
 
+// 21/12/2026: só usa o nome quando parece mesmo nome de gente. Endereço no
+// campo de nome ("Conjunto D , Rua 3"), e-mail, empresa ou palavra de teste
+// viram SEM_NOME, e a mensagem sai na versão "Oi, tudo bem?" (ver
+// TEMPLATES_SEM_NOME). Recebe o nome completo, não só o primeiro.
+const PALAVRAS_QUE_NAO_SAO_NOME = new Set(['cliente', 'conjunto', 'rua', 'avenida', 'av', 'alameda', 'travessa', 'rodovia', 'estrada',
+  'condominio', 'condomínio', 'residencial', 'bloco', 'apto', 'apartamento', 'casa', 'sitio', 'sítio', 'fazenda', 'chacara', 'chácara',
+  'empresa', 'ltda', 'loja', 'cafe', 'café', 'cafeteria', 'padaria', 'mercado', 'supermercado', 'emporio', 'empório', 'restaurante', 'bar',
+  'escritorio', 'escritório', 'clinica', 'clínica', 'consultorio', 'consultório', 'hotel', 'pousada', 'igreja', 'escola', 'teste', 'trabalho',
+  'sr', 'sra', 'dr', 'dra', 'senhor', 'senhora', 'dona', 'familia', 'família', 'pedido', 'comprador', 'compras', 'financeiro', 'contato']);
 function nomeParaMensagem(nome) {
-  const primeiro = String(nome || '').trim().split(/\s+/)[0] || '';
-  if (primeiro.length < 3 || /^cliente$/i.test(primeiro) || !/^[\p{L}'’-]+$/u.test(primeiro)) return SEM_NOME;
+  const completo = String(nome || '').trim();
+  if (/[\d@,;:/\\#()]/.test(completo)) return SEM_NOME;
+  const primeiro = completo.split(/\s+/)[0] || '';
+  if (primeiro.length < 3 || !/^[\p{L}'’-]+$/u.test(primeiro)) return SEM_NOME;
+  if (PALAVRAS_QUE_NAO_SAO_NOME.has(primeiro.toLocaleLowerCase('pt-BR'))) return SEM_NOME;
+  // Maiúscula no meio da palavra ("LVRegina", "ohnitipRegina"): não é nome
+  // digitado normal. Tudo maiúsculo ("ANTONIO") continua valendo.
+  if (primeiro !== primeiro.toLocaleUpperCase('pt-BR') && primeiro.split(/['’-]/).some((p) => /\p{Lu}/u.test(p.slice(1)))) return SEM_NOME;
   return primeiro.charAt(0).toLocaleUpperCase('pt-BR') + primeiro.slice(1).toLocaleLowerCase('pt-BR');
 }
 
+// 21/12/2026, pedido do dono: sem nome confiável, a mensagem sai como
+// "Oi, tudo bem?" (cópia do modelo sem o nome), nunca "Oi oi" ou "Oi
+// Conjunto". Enquanto a Meta não aprovar a cópia, a mensagem não sai.
+const TEMPLATES_SEM_NOME = {
+  boas_vindas_alberto_v3: 'boas_vindas_alberto_sem_nome_v1',
+  lembrete_brinde_alberto_v1: 'lembrete_brinde_sem_nome_v1',
+  confirmacao_pedido_v2: 'confirmacao_pedido_sem_nome_v1',
+  feedback_pedido_cafe_v2: 'feedback_pedido_sem_nome_v1',
+  lembrete_recompra_cafe_v2: 'lembrete_recompra_sem_nome_v1',
+  followup_interesse_cliente_v2: 'followup_interesse_sem_nome_v1',
+  cobranca_pagamento_pendente_v2: 'cobranca_pagamento_sem_nome_v1',
+  lembrete_pagamento_ajuda_v1: 'lembrete_pagamento_sem_nome_v1',
+  retomar_conversa_atendimento_v2: 'retomar_conversa_sem_nome_v1',
+  pedido_enviado_rastreio_v1: 'pedido_enviado_sem_nome_v1'
+};
+
 async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
-  if (parametros.nome_cliente !== undefined) parametros = { ...parametros, nome_cliente: nomeParaMensagem(parametros.nome_cliente) };
+  if (parametros.nome_cliente !== undefined) {
+    const nome = nomeParaMensagem(parametros.nome_cliente);
+    if (nome === SEM_NOME) {
+      const semNome = TEMPLATES_SEM_NOME[nomeTemplate];
+      if (!semNome || !(await templateAprovadoWhatsApp(semNome))) {
+        throw new Error(`sem nome confiável e o modelo sem nome de "${nomeTemplate}" ainda não está aprovado — mensagem não enviada`);
+      }
+      nomeTemplate = semNome;
+      const { nome_cliente, ...resto } = parametros;
+      parametros = resto;
+    } else {
+      parametros = { ...parametros, nome_cliente: nome };
+    }
+  }
   const resultado = await enviarTemplateWhatsAppMeta(telefone, nomeTemplate, parametros);
   try {
     let digitos = String(telefone || '').replace(/\D/g, '');
@@ -3118,7 +3162,7 @@ app.post('/api/finalizar/consultar', formularioLimiter, asyncHandler(async (req,
   res.json({
     pedido: pedido.id,
     pago: pedido.status === 'approved',
-    nome: String(pedido.customer_name || '').trim().split(/\s+/)[0] || '',
+    nome: nomeParaMensagem(pedido.customer_name) === SEM_NOME ? '' : nomeParaMensagem(pedido.customer_name),
     itens: (pedido.items || []).map((i) => ({ nome: i.title, quantidade: i.quantity, preco: Number(i.unit_price) })),
     frete: Number(pedido.shipping_cost) || 0,
     total: Number(pedido.total)
@@ -5467,8 +5511,7 @@ async function processarFilaBoasVindasWhatsApp() {
       if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Boas-vindas pulado pro lead #${lead.id} — telefone pediu "SAIR" antes.`);
       } else if (telefone) {
-        const primeiroNomeLead = String(lead.name || '').trim().split(' ')[0];
-        const nomeFormatado = primeiroNomeLead || 'cliente';
+        const nomeFormatado = String(lead.name || '').trim();
         try {
           // 09/12/2026: boas-vindas nova, no tom do dono, assim que a Meta aprovar.
           const templateBoasVindas = await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_nova)
@@ -5539,7 +5582,7 @@ async function processarFilaFeedbackWhatsApp() {
       if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Feedback pulado pro pedido #${pedido.id} — telefone pediu pra sair antes.`);
       } else if (telefone) {
-        const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
+        const primeiroNome = String(pedido.customer_name || '').trim();
         try {
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.feedback_pedido, { nome_cliente: primeiroNome });
           console.log(`WhatsApp de feedback enviado pro pedido #${pedido.id}.`);
@@ -5611,7 +5654,7 @@ async function processarFilaRecompraWhatsApp() {
       } else if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Lembrete de recompra pulado pro pedido #${pedido.id} — telefone pediu "SAIR" antes.`);
       } else if (telefone) {
-        const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
+        const primeiroNome = String(pedido.customer_name || '').trim();
         try {
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.lembrete_recompra, { nome_cliente: primeiroNome });
           console.log(`WhatsApp de lembrete de recompra enviado pro pedido #${pedido.id}.`);
@@ -5689,14 +5732,10 @@ async function processarCampanhaLembreteBrinde() {
         await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: pediu pra sair)')`, [lead.phone]);
         continue;
       }
-      // Nome em maiúsculas ("ANTONIO") vira "Antonio"; nome de 1-2 letras
-      // ("K", "Na") deixaria a mensagem com cara de robô — esse fica de fora.
-      const bruto = String(lead.name || '').trim().split(/\s+/)[0] || '';
+      // Nome curto ou estranho ("K", "Na") sai na versão sem nome (ver
+      // nomeParaMensagem); antes esse lead ficava sem o lembrete.
+      const bruto = String(lead.name || '').trim();
       const primeiroNome = bruto.charAt(0).toLocaleUpperCase('pt-BR') + bruto.slice(1).toLocaleLowerCase('pt-BR');
-      if (primeiroNome.length < 3) {
-        await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ($1, 'template', '(lembrete_brinde pulado: nome curto demais)')`, [lead.phone]);
-        continue;
-      }
       try {
         await enviarTemplateWhatsApp(lead.phone, WHATSAPP_TEMPLATES.lembrete_brinde, { nome_cliente: primeiroNome });
         console.log(`Lembrete dos 2 Drip Coffee enviado pro lead #${lead.id}.`);
@@ -5764,8 +5803,7 @@ async function processarFilaReengajamentoWhatsApp() {
       if (telefone && await estaDescadastradoWhatsApp(telefone)) {
         console.log(`Reengajamento pulado pro lead #${lead.id} — telefone pediu "SAIR" antes.`);
       } else if (telefone) {
-        const primeiroNome = String(lead.name || '').trim().split(' ')[0];
-        const nomeFormatado = primeiroNome || 'cliente';
+        const nomeFormatado = String(lead.name || '').trim();
         const destaque = await buscarMensagemConfig('destaque_reengajamento');
         try {
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.reengajamento, { nome_cliente: nomeFormatado, destaque });
@@ -5899,7 +5937,7 @@ async function processarFilaCobrancaPagamentoPendente() {
         continue;
       }
       if (telefone) {
-        const primeiroNome = (pedido.customer_name ? String(pedido.customer_name).trim().split(' ')[0] : '') || 'cliente';
+        const primeiroNome = String(pedido.customer_name || '').trim();
         try {
           const modelo = pedido.contagem === 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_pagamento)
             ? WHATSAPP_TEMPLATES.lembrete_pagamento : WHATSAPP_TEMPLATES.cobranca_pendente;
