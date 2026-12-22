@@ -2,7 +2,7 @@
 // (Parte do antigo server.js, dividido em 21/12/2026. O código foi só mudado
 // de lugar, sem alteração.)
 
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const { app } = require('./app');
 
 // Limita a rota que cria pagamento de verdade (InfinitePay) — mais apertado
