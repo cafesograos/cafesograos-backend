@@ -64,7 +64,8 @@ function preencher(caminho) {
 }
 
 function rotasGet() {
-  return s.app._router.stack
+  // Express 4 guardava as rotas em app._router; o Express 5 em app.router.
+  return (s.app._router || s.app.router).stack
     .filter((l) => l.route && l.route.methods.get && typeof l.route.path === 'string')
     .map((l) => l.route.path);
 }
@@ -98,5 +99,13 @@ test('sem login, as áreas restritas mandam pro login', { skip: pular }, async (
     const r = await req('publico', 'GET', caminho);
     assert.equal(r.status, 302, caminho);
     assert.match(r.loc, /\/login/, caminho);
+  }
+});
+
+test('pedido sem corpo nas rotas do site dá erro de dado, não erro interno', { skip: pular }, async () => {
+  const navegador = { 'user-agent': 'Mozilla/5.0 (Macintosh) Chrome/131 Safari/537.36', 'accept-language': 'pt-BR', origin: 'https://www.cafesograos.com.br' };
+  for (const caminho of ['/api/calcular-frete', '/api/create-preference']) {
+    const r = await fetch(base + caminho, { method: 'POST', headers: navegador });
+    assert.ok(r.status >= 400 && r.status < 500, `${caminho} respondeu ${r.status}`);
   }
 });

@@ -101,7 +101,8 @@ app.get('/api/config', (req, res) => {
 
 app.post('/api/calcular-frete', bloquearScript, freteLimiter, async (req, res) => {
   try {
-    const { cep, pesoKg, subtotal } = req.body;
+    // Express 5: sem corpo JSON, req.body fica undefined (antes era {}).
+    const { cep, pesoKg, subtotal } = req.body || {};
     // Esse endpoint é público (só prévia, não gera pedido nem cobra nada),
     // então o "subtotal" vem direto do cliente sem nenhuma validação de
     // servidor por trás — precisa ser um número finito e positivo pra valer
@@ -154,7 +155,7 @@ app.get('/api/cupom/:codigo', freteLimiter, async (req, res) => {
 // salva o pedido no banco e devolve o link (init_point) para o checkout da InfinitePay.
 app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
   try {
-    const { items } = req.body;
+    const { items } = req.body || {}; // Express 5: sem corpo, req.body é undefined
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 30) {
       return res.status(400).json({ error: 'Carrinho vazio ou inválido.' });
