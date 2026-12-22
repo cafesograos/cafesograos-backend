@@ -1405,7 +1405,10 @@ async function enviarPurchaseParaMeta(order) {
 // automática (reconciliarPedidosPendentes mais abaixo) pra nunca divergir
 // sobre o que conta como "bateu".
 function valorPagoBateComTotal(status, total) {
-  return Math.abs(Number(status.amount) / 100 - Number(total)) < 0.01;
+  // Compara em centavos (21/12/2026): em reais, "55 - 54.99" dá
+  // 0.00999... no computador e um pagamento 1 centavo menor passava como
+  // certo (achado pelo teste automático em tests/regras.test.js).
+  return Math.abs(Number(status.amount) - Number(total) * 100) < 0.5;
 }
 
 // Tenta aprovar o pedido a partir de uma resposta de payment_check já obtida
@@ -3320,7 +3323,7 @@ setInterval(() => {
     if (restantes.length === 0) chamadasFreteWhatsApp.delete(telefone);
     else chamadasFreteWhatsApp.set(telefone, restantes);
   }
-}, 30 * 60 * 1000);
+}, 30 * 60 * 1000).unref();
 
 // Prévia de frete pra IA do WhatsApp: só CEP + itens que o cliente está
 // considerando, sem nome/CPF/endereço completo e sem criar nada — o mesmo
@@ -7047,7 +7050,10 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
 });
 
 const PORT = process.env.PORT || 3000;
-initDb().catch((err) => {
+// Só sobe o servidor quando roda direto (node server.js). Nos testes
+// automáticos (tests/), o arquivo é só carregado pra testar as regras, sem
+// abrir porta, sem WhatsApp e sem tarefas agendadas.
+if (require.main === module) initDb().catch((err) => {
   // Sem esse catch, uma migração que falhasse virava uma rejeição de
   // promise não tratada — aparecia nos logs como um stack trace solto
   // alguns instantes DEPOIS de "Servidor rodando na porta...", sem
@@ -7092,3 +7098,13 @@ initDb().catch((err) => {
     setInterval(liberarCupomDePendentesAbandonados, 15 * 60 * 1000);
   }
 });
+
+// Usado só pelos testes automáticos (pasta tests/).
+module.exports = {
+  app,
+  cpfValido, cnpjValido, documentoValido, documentoNormalizado, telefoneParaE164,
+  nomeParaMensagem, SEM_NOME, TEMPLATES_SEM_NOME,
+  cepEhSP, cepEhAraraquara, limiteFreteGratisParaCep, freteGratisParaCep,
+  blackFridayFase, blackFridayAtiva, blackFridayBeneficios, BLACK_FRIDAY, FRETE_GRATIS,
+  subtotalComDescontoAplicado, valorPagoBateComTotal, destinoSeguro
+};

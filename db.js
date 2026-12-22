@@ -5,7 +5,12 @@ const { Pool } = require('pg');
 const Sentry = require('@sentry/node');
 
 const pool = process.env.DATABASE_URL
-  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
+  ? new Pool({
+      connectionString: process.env.DATABASE_URL,
+      // Banco de teste local/GitHub não tem SSL (sslmode=disable na URL);
+      // produção (Railway) continua sempre com SSL.
+      ssl: /sslmode=disable/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false }
+    })
   : null;
 
 async function initDb() {

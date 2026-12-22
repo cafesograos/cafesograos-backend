@@ -736,6 +736,7 @@ function getStatusConexao() {
 }
 
 module.exports = {
+  descreverTipoIlegivel,
   enviarMensagemWhatsApp,
   enviarImagemWhatsApp,
   enviarTemplateWhatsApp,

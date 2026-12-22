@@ -1,0 +1,38 @@
+# Testes automáticos: rodam a cada envio de código pro GitHub. Usam dois
+# bancos Postgres vazios e descartáveis, criados só pra isso — nunca o banco
+# de produção, e nenhuma chave (WhatsApp, e-mail, pagamento) existe aqui.
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: teste
+          POSTGRES_DB: teste1
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TESTE_DATABASE_URL: postgres://postgres:teste@localhost:5432/teste1?sslmode=disable
+      TESTE_DATABASE_URL_2: postgres://postgres:teste@localhost:5432/teste2?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: PGPASSWORD=teste psql -h localhost -U postgres -c 'CREATE DATABASE teste2'
+      - run: npm test
