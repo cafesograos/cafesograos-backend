@@ -11,6 +11,9 @@ const URL1 = process.env.TESTE_DATABASE_URL;
 const URL2 = process.env.TESTE_DATABASE_URL_2;
 const pular = !URL1 || !URL2 ? 'sem banco de teste (TESTE_DATABASE_URL)' : false;
 if (!pular && /railway|rlwy/i.test(URL1 + URL2)) throw new Error('banco de teste parece ser do Railway — recusado');
+// No GitHub os testes de banco são obrigatórios: se o banco não vier, falha
+// em vez de pular calado.
+if (pular && process.env.CI) throw new Error('no GitHub os testes de banco precisam rodar, mas TESTE_DATABASE_URL não veio');
 
 let s, pool, initDb, servidor, base;
 const jar = {};
