@@ -294,6 +294,8 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         // então não precisa de mock como criarPedidoViaAtendimento acima.
         blackFridayInfo: blackFridayInfoParaPrompt(),
         enviarImagemPromocional: enviarImagemPromocionalViaAtendimento,
+        // Simulado: o número de teste não existe, o envio real sempre falharia.
+        enviarLaudo: async () => {},
         escalarAtendimento: async (_telefoneCliente, motivo) => {
           motivoEscalado = motivo || 'não especificado';
         },

@@ -7,7 +7,7 @@ const { PRODUCTS } = require('./products');
 const { definirHandlerMensagem, enviarMensagemWhatsApp, executarEmFilaPorTelefone } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 const { responderDono, responderMensagem, salvarMensagem, salvarRespostaAssistente } = require('./whatsapp-ia');
-const { blackFridayInfoParaPrompt, enviarImagemPromocionalViaAtendimento } = require('./regras');
+const { blackFridayInfoParaPrompt, enviarImagemPromocionalViaAtendimento, enviarLaudoViaAtendimento } = require('./regras');
 const { OWNER_WHATSAPP_NUMBER, clienteDentroDaJanela24h, escalarAtendimento, notificarAtacadoJoao, notificarTrocaDevolucao, pareceMensagemDeRobo, registrarAutorizacaoPedidoWhatsApp, registrarDescadastroWhatsApp } = require('./whatsapp-envio');
 const { buscarClienteConhecido, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, contatosProativosHoje, criarPedidoViaAtendimento, marcarInteresseSemFechamento, resumoAtendimentosHoje, vendasWhatsappHoje } = require('./atendimento');
 
@@ -153,7 +153,8 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
       notificarAtacado: notificarAtacadoJoao,
       registrarAutorizacaoPedido: registrarAutorizacaoPedidoWhatsApp,
       blackFridayInfo: blackFridayInfoParaPrompt(),
-      enviarImagemPromocional: enviarImagemPromocionalViaAtendimento
+      enviarImagemPromocional: enviarImagemPromocionalViaAtendimento,
+      enviarLaudo: enviarLaudoViaAtendimento
     }, imagens);
     console.log(`[whatsapp-ia] resposta gerada pra ${telefone} (espera ${Math.round(esperaMs / 1000)}s, ${partes.length} msg(s)): "${(resposta || '').slice(0, 80)}"`);
     if (resposta) {

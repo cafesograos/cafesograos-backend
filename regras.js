@@ -125,6 +125,14 @@ async function enviarImagemPromocionalViaAtendimento(telefone, imagem) {
   await enviarImagemWhatsApp(telefone, escolhida.url, escolhida.legenda);
 }
 
+// Laudo sensorial do Café Especial (22/12/2026): um cliente pediu e a IA
+// disse que não tinha, mas ele está publicado na página do produto. Link
+// fixo, nunca vindo do modelo. Só o Especial tem laudo.
+const LAUDO_ESPECIAL_URL = `${SITE_URL}/assets/laudo-cafe-especial.jpg`;
+async function enviarLaudoViaAtendimento(telefone) {
+  await enviarImagemWhatsApp(telefone, LAUDO_ESPECIAL_URL, 'Laudo de análise sensorial do nosso Café Especial: 84 pontos, avaliado pela Coopercitrus ☕');
+}
+
 // Frete grátis acima do valor mínimo vale só pra São Paulo — a faixa de CEP
 // do estado (01000-000 a 19999-999) é fixa e pública, não precisa de consulta
 // externa. Calculado no servidor (nunca a partir do que o cliente informa)
@@ -427,6 +435,8 @@ module.exports = {
   blackFridayInfoParaPrompt,
   IMAGENS_PROMOCIONAIS,
   enviarImagemPromocionalViaAtendimento,
+  LAUDO_ESPECIAL_URL,
+  enviarLaudoViaAtendimento,
   cepEhSP,
   cepEhAraraquara,
   limiteFreteGratisParaCep,

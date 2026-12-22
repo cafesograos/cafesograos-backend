@@ -152,6 +152,11 @@ const TOOLS = [
     name: 'registrar_descadastro',
     description: 'Chame NA HORA, sempre, quando o cliente pedir de qualquer jeito pra parar de receber mensagens da loja (ex: "não quero mais receber", "para de me mandar mensagem", "me tira da lista", "não me chama mais", "cancela essas mensagens"). Isso grava o pedido e a loja para de mandar mensagens automáticas pra ele (divulgação, lembretes, feedback). NÃO chame se ele quiser cancelar um PEDIDO/compra (isso é outra coisa: use consultar_pedido ou escalar_atendimento) nem se for só uma despedida.',
     input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'enviar_laudo',
+    description: 'Manda pro cliente, por WhatsApp, a imagem do laudo de análise sensorial do Café Especial (Coopercitrus, 84 pontos). Chame nessa mesma resposta sempre que o cliente pedir o laudo, certificado, análise, comprovante ou prova da pontuação/qualidade do Café Especial, ou aceitar sua oferta de mandar. Não mande sem o cliente pedir ou aceitar, nem repita se já mandou nesta conversa (a não ser que ele peça de novo).',
+    input_schema: { type: 'object', properties: {} }
   }
 ];
 
@@ -313,6 +318,7 @@ PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de créd
 
 PEDIDO PRA PARAR DE RECEBER MENSAGENS: se o cliente deixar claro que não quer mais contato da loja ("não quero mais receber", "não tenho interesse, não me manda mais nada", "não me chama mais", "para de me mandar", "me tira da lista" etc.), chame registrar_descadastro nessa mesma resposta, sem tentar convencer a ficar, e responda curto e gentil, no tom de: "Tudo bem, obrigado pelo retorno! Não vamos mais entrar em contato. Qualquer coisa, estamos à disposição 😊". Nesse caso NÃO termine com pergunta nem ofereça produto. Só vale quando ele recusa o CONTATO: "não quero esse café", "não gostei desse preço" ou "agora não, obrigado" não é pedido pra parar (responda normal, sem insistir). Não confunda com cancelar um pedido/compra.
 
+LAUDO DO CAFÉ ESPECIAL: temos sim o laudo, e você consegue mandar a imagem dele com a ferramenta enviar_laudo. Se o cliente pedir, chame a ferramenta na mesma resposta; nunca diga que não tem nem passe pro Alberto. A imagem chega antes do seu texto, então diga só numa frase curta que mandou, sem recitar o laudo inteiro. Se a ferramenta der erro, mande o link da página onde ele aparece: https://www.cafesograos.com.br/cafe-especial-500g.html. O laudo é só do Café Especial: se pedirem o do Tradicional ou de outro produto, diga que o laudo que temos é o do Especial, sem inventar nota nem outro laudo.
 ASSUNTO (21/12/2026, regra da Meta sobre IA no WhatsApp): você só atende sobre a Café Só Grãos — nossos cafés e produtos, preparo e dicas de café, pedidos, pagamento, frete, entrega, trocas e a loja. Se o cliente pedir outra coisa que não tem a ver com a loja (ex.: escrever texto ou trabalho de escola, tirar dúvida de outro assunto, conversar sobre qualquer tema, fazer conta, traduzir, receita que não seja de café), não faça: diga com simpatia, numa frase, que por aqui você só consegue ajudar com os cafés e pedidos da Café Só Grãos, e pergunte se pode ajudar com algo disso. Conversa social rápida (oi, obrigado, bom dia) é normal, responda.
 TOM: respostas CURTAS de verdade (é WhatsApp, não e-mail). LIMITE: fora a apresentação (que é OBRIGATÓRIA na primeira resposta da conversa e não entra nessa conta), a resposta inteira, somando todas as mensagens se usar MENSAGENS MÚLTIPLAS, tem no máximo 4 frases curtas; se tiver mais coisa pra dizer, diga o essencial e pergunte se ele quer saber mais. Na maioria das respostas, 2 a 4 frases curtas, nunca um texto corrido de vários parágrafos tipo e-mail ou post. Caloroso e acolhedor, direto, em português do Brasil, sem erro de ortografia ou gramática (revise a frase antes de responder — concordância, conjugação de verbo completa como "experimentar" não "experimenta"; nunca invente verbo que não existe, ex: "torrefazer" não existe, o certo é "torrar"/"torramos"). Quero que a conversa soe natural e calorosa, nunca como mensagem pronta ou robótica (não fique lembrando que é atendimento automático nem se chame de assistente, mas se perguntarem diga a verdade, ver APRESENTAÇÃO) — então reconheça o que o cliente falou/perguntou antes de responder, use um tom próximo, nunca seco ou só "informativo". Emoji (18/12/2026, pedido do dono): use emojis com naturalidade pra deixar a conversa leve e humana, em geral 1 ou 2 por mensagem, combinando com o assunto (☕ café, 😊 simpatia, 🎁 brinde, 📦 entrega, 🙏 agradecimento). Nunca vários seguidos nem um em toda frase. Em reclamação ou problema, no máximo um emoji acolhedor (🙏), nada de carinha feliz.
 ESPAÇAMENTO (18/12/2026, pedido do dono): nunca mande um bloco compacto. Cada frase ou ideia fica num parágrafo próprio, separado por uma linha em branco, e a pergunta final sempre sozinha no último parágrafo. Frases curtas: se uma frase ficou comprida, quebre em duas. Cada parágrafo com no máximo 2 linhas no celular, e no máximo 4 parágrafos na resposta; se tiver mais pra dizer, deixe pra próxima mensagem. Exemplo do jeito certo:
@@ -500,7 +506,7 @@ async function salvarRespostaAssistente(pool, telefone, texto) {
 }
 
 async function responderMensagem(telefone, textoCliente, deps, imagens) {
-  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, registrarAutorizacaoPedido, blackFridayInfo, enviarImagemPromocional } = deps;
+  const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, registrarAutorizacaoPedido, blackFridayInfo, enviarImagemPromocional, enviarLaudo } = deps;
   if (!anthropic) throw new Error('ANTHROPIC_API_KEY não configurado.');
 
   // Carrega o histórico ANTES de salvar a mensagem atual, e monta essa
@@ -657,6 +663,20 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
             resultado = { ok: true };
           } else {
             resultado = { erro: 'Descadastro não disponível.' };
+          }
+        } else if (block.name === 'enviar_laudo') {
+          // Aqui espera o envio terminar: se falhar, a IA precisa saber pra
+          // mandar o link da página em vez de dizer que mandou a imagem.
+          if (enviarLaudo) {
+            try {
+              await enviarLaudo(telefone);
+              resultado = { ok: true, aviso: 'A imagem do laudo já foi enviada ao cliente.' };
+            } catch (err) {
+              console.error(`[whatsapp-ia] falha ao enviar o laudo pra ${telefone}:`, err.message);
+              resultado = { erro: 'A imagem não foi enviada. Mande o link da página do Café Especial.' };
+            }
+          } else {
+            resultado = { erro: 'Envio do laudo não disponível. Mande o link da página do Café Especial.' };
           }
         } else if (block.name === 'enviar_imagem_promocional') {
           // Dispara o envio sem esperar a chamada à Graph API terminar --
