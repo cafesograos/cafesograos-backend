@@ -9,6 +9,7 @@
 const Anthropic = require('@anthropic-ai/sdk');
 const fs = require('fs');
 const path = require('path');
+const { PAGINAS: PAGINAS_DO_SITE, consultarSite } = require('./site-conteudo');
 
 // Base de conhecimento (03/12/2026): informações que o dono vai mandando
 // pra IA saber responder (preparo, fazenda, prazos, etc.), num arquivo à
@@ -152,6 +153,17 @@ const TOOLS = [
     name: 'registrar_descadastro',
     description: 'Chame NA HORA, sempre, quando o cliente pedir de qualquer jeito pra parar de receber mensagens da loja (ex: "não quero mais receber", "para de me mandar mensagem", "me tira da lista", "não me chama mais", "cancela essas mensagens"). Isso grava o pedido e a loja para de mandar mensagens automáticas pra ele (divulgação, lembretes, feedback). NÃO chame se ele quiser cancelar um PEDIDO/compra (isso é outra coisa: use consultar_pedido ou escalar_atendimento) nem se for só uma despedida.',
     input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'consultar_site',
+    description: `Lê páginas do nosso site. Chame sempre que o cliente perguntar algo sobre a loja, os cafés, preparo, entrega, trocas ou políticas que você não sabe pelas suas instruções, ANTES de dizer que não sabe, que não tem ou de passar pro Alberto. Escolha de 1 a 3 páginas:\n${Object.entries(PAGINAS_DO_SITE).map(([nome, p]) => `- ${nome}: ${p.sobre}`).join('\n')}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        paginas: { type: 'array', items: { type: 'string', enum: Object.keys(PAGINAS_DO_SITE) }, minItems: 1, description: 'Páginas mais prováveis de ter a resposta (até 3).' }
+      },
+      required: ['paginas']
+    }
   },
   {
     name: 'enviar_laudo',
@@ -379,7 +391,8 @@ NUNCA CORRIJA O PASSADO: se algo que aparece no histórico (preço, produto, que
 VÁRIAS MENSAGENS: o cliente costuma mandar várias mensagens seguidas pra uma coisa só; elas chegam juntas. Responda tudo de uma vez, numa resposta só, e não repita o que ele já disse nem pergunte o que ele já respondeu.
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
 
-LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o Alberto e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
+PROCURE NO SITE ANTES DE DIZER QUE NÃO SABE: se a pergunta é sobre a loja, os cafés, preparo, entrega, trocas ou políticas e a resposta não está nas suas instruções, chame consultar_site na mesma resposta, sem avisar o cliente que vai procurar. Achou: responda curto, só o que ele perguntou, com as suas palavras; pode mandar o link da página se ajudar. Não achou: não invente, siga a regra LIMITES. Se o site e as suas instruções disserem coisas diferentes, valem as suas instruções, e preço, frete, brinde e disponibilidade vêm sempre do catálogo e das ferramentas, nunca do texto do site. Não precisa consultar quando você já sabe a resposta, nem em reclamação ou pedido de troca, que têm regra própria.
+LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta e de procurar no site (consultar_site) você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o Alberto e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
 
 BASE DE CONHECIMENTO: informações oficiais da Café Só Grãos pra responder dúvidas do cliente. Use só o que está aqui (não invente número, prazo nem detalhe a mais). Se o cliente perguntar algo que não está aqui nem nas regras acima, siga a regra LIMITES.
 COMO USAR A BASE (regra importante, pedido do dono): isso é material de consulta, NÃO um texto pra mandar. Responda só o que o cliente perguntou, curto, em 1 a 3 frases, e vá soltando o resto conforme ele for perguntando. Nunca mande o passo a passo inteiro, lista de etapas ou vários tópicos de uma vez. Ex: "como faz o café?" → responda o essencial (a proporção e a água quente sem ferver) e pergunte se ele quer o passo a passo; se ele quiser, vá explicando aos poucos, uma ou duas etapas por mensagem, perguntando se ficou claro antes de seguir. Se ele perguntar algo específico (ex: "quanto de pó?", "a água ferve?"), responda só aquilo. Vale ainda mais pra comparações (ex: "diferença entre tradicional, gourmet e especial?"): resuma o essencial em 2 a 3 frases corridas, sem explicar categoria por categoria, e pergunte se ele quer saber mais de alguma. Nunca monte lista com títulos ou tópicos.
@@ -465,6 +478,28 @@ async function carregarHistorico(pool, telefone) {
   // inteira falhava e o cliente recebia "tive um probleminha".
   if (historico[0]?.role === 'assistant') historico.unshift({ role: 'user', content: '[início da conversa omitido]' });
   return historico;
+}
+
+// 22/12/2026: às vezes o modelo escreve a resposta, chama uma ferramenta e
+// depois escreve quase a mesma resposta de novo -- o cliente recebia tudo em
+// dobro. Junta os textos das rodadas tirando da rodada anterior o parágrafo
+// que reaparece (quase igual) numa rodada seguinte; fica a versão mais nova.
+function palavrasDe(texto) {
+  return new Set(texto.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+}
+function quaseIguais(a, b) {
+  const pa = palavrasDe(a);
+  const pb = palavrasDe(b);
+  if (!pa.size || !pb.size) return false;
+  const comuns = [...pa].filter((p) => pb.has(p)).length;
+  return comuns / (pa.size + pb.size - comuns) >= 0.6;
+}
+function juntarTextosDasRodadas(textos) {
+  const rodadas = textos.filter(Boolean);
+  return rodadas.map((texto, i) => {
+    const depois = rodadas.slice(i + 1).flatMap((t) => t.split('\n')).filter((l) => l.trim());
+    return texto.split('\n').filter((linha) => !depois.some((d) => quaseIguais(linha, d))).join('\n').trim();
+  }).filter((t) => t.replace(/[|\s]/g, '')).join('\n').trim();
 }
 
 async function salvarMensagem(pool, telefone, role, content) {
@@ -664,6 +699,9 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           } else {
             resultado = { erro: 'Descadastro não disponível.' };
           }
+        } else if (block.name === 'consultar_site') {
+          resultado = await consultarSite(block.input?.paginas);
+          console.log(`[whatsapp-ia] consultou o site pra ${telefone}: ${resultado.map((p) => p.pagina + (p.erro ? ' (erro)' : '')).join(', ')}`);
         } else if (block.name === 'enviar_laudo') {
           // Aqui espera o envio terminar: se falhar, a IA precisa saber pra
           // mandar o link da página em vez de dizer que mandou a imagem.
@@ -722,7 +760,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // (falso se era uma pergunta sem resposta) nem que havia uma pergunta pra
   // repetir (sem sentido numa despedida) — só convida o cliente a continuar,
   // o que funciona nos dois casos.
-  const textoModelo = espacarPerguntaFinal(limparFormatacaoWhatsApp([...textosAntesDeFerramenta, resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()].filter(Boolean).join('\n').trim()));
+  const textoModelo = espacarPerguntaFinal(limparFormatacaoWhatsApp(juntarTextosDasRodadas([...textosAntesDeFerramenta, resposta.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()])));
   let textoResposta = textoModelo
     || (escalouTrocaNessaRodada ? 'Pode ficar tranquilo! Já avisei nossa equipe, alguém vai entrar em contato com você em breve.' : null)
     || (escalouNessaRodada ? 'Combinado! Já passei isso pro Alberto, ele ou alguém da equipe te retorna em breve.' : null)
@@ -944,4 +982,4 @@ async function responderDono(texto, deps) {
   return respostaFinal;
 }
 
-module.exports = { responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
+module.exports = { juntarTextosDasRodadas, responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
