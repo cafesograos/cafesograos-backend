@@ -33,6 +33,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=dev
       - run: PGPASSWORD=teste psql -h localhost -U postgres -c 'CREATE DATABASE teste2'
+      - run: npm run lint
       - run: npm test

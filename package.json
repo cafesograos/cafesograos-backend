@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test --test-concurrency=1 tests/"
+    "test": "node --test --test-concurrency=1 tests/",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
@@ -22,5 +23,8 @@
   },
   "overrides": {
     "qs": "^6.16.1"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5"
   }
 }
