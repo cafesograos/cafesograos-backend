@@ -202,6 +202,27 @@ async function initDb() {
       created_at TIMESTAMPTZ DEFAULT now()
     );
   `);
+  // Quantas vendas (pending/approved/rejected) do MESMO cupom cada pessoa
+  // pode fazer antes de travar -- default 1 mantém o comportamento de
+  // sempre pra todo cupom já criado (1 por CPF). Cupom promocional mais
+  // aberto (ex.: TEREREBRASIL, pedido do dono em 22/12/2026) usa um número
+  // maior -- ver validação em /api/create-preference (rotas-site.js), que
+  // conta por CPF, nome completo, e-mail OU endereço+número, qualquer um
+  // que bater (de propósito mais rígido que o cupom de boas-vindas, que só
+  // olha CPF -- aqui o risco aceito é travar um nome comum à toa, não
+  // deixar um cupom promocional ser repetido à vontade).
+  await pool.query(`ALTER TABLE influencer_coupons ADD COLUMN IF NOT EXISTS limite_por_pessoa INTEGER NOT NULL DEFAULT 1;`);
+  // Cupom promocional TEREREBRASIL, pedido do dono em 22/12/2026: 5% de
+  // desconto (igual todo cupom de influenciador, fixo no código -- ver
+  // descontoPercent em rotas-site.js), mas até 3 usos por pessoa, não 1.
+  // Sem comissão (0%): não é influenciador de verdade sendo pago, é cupom
+  // promocional aberto. ON CONFLICT faz o insert não duplicar se o deploy
+  // reiniciar (code já é UNIQUE) -- só roda de verdade na primeira vez.
+  await pool.query(`
+    INSERT INTO influencer_coupons (code, influencer_name, commission_percent, limite_por_pessoa)
+    VALUES ('TEREREBRASIL', 'Tererê Brasil (cupom promocional)', 0, 3)
+    ON CONFLICT (code) DO NOTHING;
+  `);
   // Guardado em cada pedido: qual cupom (id, pra somar comissão no painel) e
   // o código em texto (pra aparecer no card do pedido sem precisar de JOIN,
   // mesmo padrão de shipping_carrier/shipping_service_id acima — campos
@@ -599,21 +620,23 @@ async function initDb() {
 
   // Mesma ideia da trava acima, mas pro cupom de influenciador: aqui é por
   // (cupom, cpf), não só discount_id, porque o MESMO cupom precisa poder ser
-  // usado por CPFs diferentes — só o par repetido (mesmo CPF usando o mesmo
-  // cupom de novo) é que não pode existir duas vezes como
-  // pending/approved/rejected (mesmo motivo do índice acima, mesmo
-  // raciocínio do sufixo "_v2").
-  // Mesmo try/catch do índice acima (motivo idêntico, embora bem menos
-  // provável aqui: influencer_coupon_id é campo novo, nenhum pedido de antes
-  // de hoje tinha valor nele pra colidir).
+  // usado por CPFs diferentes. Até aqui (v2) era um índice ÚNICO (só 1 uso
+  // por CPF, pra qualquer cupom) -- virou índice comum (não-único) porque
+  // limite_por_pessoa agora deixa um cupom (ex.: TEREREBRASIL) valer mais de
+  // 1 uso por pessoa; quem trava isso agora é a contagem em
+  // /api/create-preference (rotas-site.js), não mais o banco. Mesmo
+  // raciocínio de corrida aceitável já usado no cupom de boas-vindas (ver
+  // comentário em "discounts" acima): rarérrimo, e inofensivo demais pra
+  // valer a complexidade de travar no banco pra um limite configurável.
   try {
     await pool.query(`
       DROP INDEX IF EXISTS idx_orders_influencer_coupon_cpf;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_influencer_coupon_cpf_v2 ON orders (influencer_coupon_id, customer_cpf) WHERE influencer_coupon_id IS NOT NULL AND status IN ('pending', 'approved', 'rejected');
+      DROP INDEX IF EXISTS idx_orders_influencer_coupon_cpf_v2;
+      CREATE INDEX IF NOT EXISTS idx_orders_influencer_coupon_cpf_v3 ON orders (influencer_coupon_id, customer_cpf) WHERE influencer_coupon_id IS NOT NULL AND status IN ('pending', 'approved', 'rejected');
     `);
   } catch (err) {
-    console.error('Erro ao criar idx_orders_influencer_coupon_cpf_v2 -- índice antigo continua valendo, confira na mão:', err.message);
-    Sentry.captureException(err, { extra: { origem: 'migracao-idx-influencer-coupon-cpf-v2' } });
+    console.error('Erro ao criar idx_orders_influencer_coupon_cpf_v3 -- índice antigo continua valendo, confira na mão:', err.message);
+    Sentry.captureException(err, { extra: { origem: 'migracao-idx-influencer-coupon-cpf-v3' } });
   }
 
   // (Corrida do brinde de boas-vindas: resolvida em server.js dentro de

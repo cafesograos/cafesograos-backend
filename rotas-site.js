@@ -250,20 +250,36 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       if (!cuponsEncontrados.length) {
         return res.status(400).json({ error: 'Cupom inválido ou inativo.', campo: 'cupom', codigo: 'cupom_invalido' });
       }
-      // Limite de 1 uso do MESMO cupom por CPF (pedido pending/approved/
-      // rejected já existente com esse par) — a trava de verdade é o índice
-      // único idx_orders_influencer_coupon_cpf_v2 (ver db.js, inclui 'rejected'
-      // pelo mesmo motivo explicado lá); esta consulta só evita o caso comum
-      // sem precisar lidar com erro de corrida na maioria das vezes, mesmo
-      // raciocínio do cupom de boas-vindas logo abaixo.
-      const { rows: cupomJaUsado } = await pool.query(
-        `SELECT 1 FROM orders WHERE influencer_coupon_id = $1 AND customer_cpf = $2 AND status IN ('pending', 'approved', 'rejected') LIMIT 1`,
-        [cuponsEncontrados[0].id, cpfDigits]
+      const cupomEncontrado = cuponsEncontrados[0];
+      // Limite de uso do MESMO cupom por pessoa (limite_por_pessoa, default 1
+      // — ver db.js). Conta pedido pending/approved/rejected já existente com
+      // esse cupom que bata em QUALQUER UM dos dados da pessoa: CPF, nome
+      // completo, e-mail ou endereço+número — de propósito mais rígido que o
+      // cupom de boas-vindas (NÃO conta nome sozinho, só CPF/telefone/
+      // endereço, porque o freeGift é automático e nome comum colidiria entre
+      // clientes diferentes); aqui o cupom é uma escolha explícita da pessoa
+      // digitando o código, então vale travar mais forte mesmo correndo o
+      // risco raro de um nome comum zerar a cota à toa. A trava de verdade
+      // contra corrida (duas compras quase simultâneas) era o índice único
+      // idx_orders_influencer_coupon_cpf_v2 — virou índice comum (ver db.js)
+      // porque unicidade não dá pra expressar "até N", só "até 1"; essa
+      // consulta aqui é quem decide agora, mesmo raciocínio de corrida
+      // aceitável já usado no cupom de boas-vindas (discounts) acima.
+      const { rows: usosContados } = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM orders
+         WHERE influencer_coupon_id = $1 AND status IN ('pending', 'approved', 'rejected')
+           AND (
+             customer_cpf = $2
+             OR LOWER(TRIM(customer_name)) = LOWER(TRIM($3))
+             OR LOWER(TRIM(customer_email)) = LOWER(TRIM($4))
+             OR (LOWER(TRIM(address)) = LOWER(TRIM($5)) AND LOWER(TRIM(address_number)) = LOWER(TRIM($6)))
+           )`,
+        [cupomEncontrado.id, cpfDigits, cliente.nome, cliente.email, entrega.endereco, entrega.numero]
       );
-      if (cupomJaUsado.length) {
-        return res.status(400).json({ error: 'Este cupom já foi usado nesse CPF.', campo: 'cupom', codigo: 'cupom_usado' });
+      if ((usosContados[0]?.total || 0) >= cupomEncontrado.limite_por_pessoa) {
+        return res.status(400).json({ error: 'Este cupom já atingiu o limite de uso pra esses dados.', campo: 'cupom', codigo: 'cupom_usado' });
       }
-      influencerCoupom = cuponsEncontrados[0];
+      influencerCoupom = cupomEncontrado;
     }
 
     // Preço, nome e peso sempre vêm do catálogo do servidor — nunca do que o

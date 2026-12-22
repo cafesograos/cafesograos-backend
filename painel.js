@@ -1271,14 +1271,17 @@ app.post('/vendedor/contatos/:id/contato', requireVendedor, express.urlencoded({
 // Cupons de influenciador: criados manualmente aqui pelo dono, um código por
 // influenciador, pra saber quanto cada um vendeu (pedido com esse
 // influencer_coupon_id) e quanto pagar de comissão. Desconto do cliente é
-// sempre 5% fixo (decisão do dono) -- só a comissão % varia por cupom. Só
-// o admin mexe aqui (dinheiro/comissão), diferente de pedidos/leads que o
-// João também vê.
+// sempre 5% fixo (decisão do dono) -- só a comissão % e o limite por pessoa
+// variam por cupom. Também serve pra cupom promocional sem influenciador de
+// verdade (ex.: TEREREBRASIL, comissão 0%, limite 3) -- ver validação em
+// /api/create-preference (rotas-site.js). Só o admin mexe aqui
+// (dinheiro/comissão), diferente de pedidos/leads que o João também vê.
 const CUPOM_ERRO_MSG = {
   codigo_invalido: 'Código inválido — use só letras e números, de 3 a 20 caracteres.',
   codigo_duplicado: 'Já existe um cupom com esse código.',
   nome_vazio: 'Informe o nome do influenciador.',
-  comissao_invalida: 'Comissão inválida — informe um número entre 0,1 e 50.'
+  comissao_invalida: 'Comissão inválida — informe um número entre 0 e 50 (0 pra cupom promocional sem comissão).',
+  limite_invalido: 'Limite por pessoa inválido — informe um número inteiro de 1 a 999.'
 };
 
 app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
@@ -1307,6 +1310,7 @@ app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
       <td>${escapeHtml(c.pedidos_aprovados)}</td>
       <td>${reais(vendido)}</td>
       <td>${escapeHtml(c.commission_percent)}%</td>
+      <td>${escapeHtml(c.limite_por_pessoa)}</td>
       <td><strong>${reais(comissao)}</strong></td>
       <td>
         <form method="POST" action="/admin/cupons/${c.id}/ativo" class="pedido-entrada${c.active ? ' marcada' : ''}">
@@ -1322,7 +1326,7 @@ app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
 
   const body = `
     <h1>Cupons de influenciador — Café Só Grãos</h1>
-    <p class="pedido-detalhe" style="margin-bottom:14px;">Cada cupom dá 5% de desconto pro cliente e pode ser usado por qualquer CPF uma única vez (cupons diferentes continuam liberados pro mesmo CPF). Use pra saber quanto cada influenciador vendeu e quanto pagar de comissão.</p>
+    <p class="pedido-detalhe" style="margin-bottom:14px;">Cada cupom dá 5% de desconto pro cliente. Por padrão, só pode ser usado 1 vez pra mesma pessoa (CPF, nome, e-mail ou endereço); dá pra configurar um limite maior por cupom (ex.: cupom promocional). Use pra saber quanto cada influenciador vendeu e quanto pagar de comissão.</p>
     ${erroMsg ? `<p class="aviso-frete aviso-frete-erro">${escapeHtml(erroMsg)}</p>` : ''}
 
     <section>
@@ -1333,12 +1337,16 @@ app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
           <input type="text" name="code" placeholder="MARIA10" maxlength="20" required style="text-transform:uppercase;">
         </div>
         <div>
-          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Influenciador</label>
+          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Influenciador / nome do cupom</label>
           <input type="text" name="influencer_name" placeholder="Nome" maxlength="100" required>
         </div>
         <div>
           <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Comissão (%)</label>
-          <input type="text" name="commission_percent" placeholder="10" inputmode="decimal" style="width:70px;" required>
+          <input type="text" name="commission_percent" placeholder="10 (ou 0 pra cupom promocional)" inputmode="decimal" style="width:110px;" required>
+        </div>
+        <div>
+          <label style="display:block;font-size:12px;color:#8a6f5c;margin-bottom:4px;">Limite por pessoa</label>
+          <input type="text" name="limite_por_pessoa" placeholder="1" inputmode="numeric" style="width:70px;">
         </div>
         <button type="submit" class="btn-mini btn-mini-primary">Criar cupom</button>
       </form>
@@ -1348,7 +1356,7 @@ app.get('/admin/cupons', requireAdmin, asyncHandler(async (req, res) => {
       <h2>Cupons criados</h2>
       ${rows.length ? `
       <table class="mini">
-        <thead><tr><th>Código</th><th>Influenciador</th><th>Pedidos aprovados</th><th>Vendido (sem frete)</th><th>Comissão</th><th>A pagar</th><th>Ativo</th></tr></thead>
+        <thead><tr><th>Código</th><th>Influenciador</th><th>Pedidos aprovados</th><th>Vendido (sem frete)</th><th>Comissão</th><th>Limite/pessoa</th><th>A pagar</th><th>Ativo</th></tr></thead>
         <tbody>${linhas}</tbody>
       </table>
       ` : '<div class="lista-vazia">Nenhum cupom criado ainda.</div>'}
@@ -1366,6 +1374,10 @@ app.post('/admin/cupons', requireAdmin, express.urlencoded({ extended: false }),
   const code = String(req.body?.code || '').trim().toUpperCase();
   const influencerName = String(req.body?.influencer_name || '').trim().slice(0, 100);
   const commissionPercent = Number(String(req.body?.commission_percent || '').replace(',', '.'));
+  // Campo opcional — vazio vira 1 (comportamento de sempre: 1 uso por
+  // pessoa). Cupom promocional (ex.: TEREREBRASIL) preenche um número maior.
+  const limitePorPessoaTexto = String(req.body?.limite_por_pessoa || '').trim();
+  const limitePorPessoa = limitePorPessoaTexto === '' ? 1 : Number(limitePorPessoaTexto);
 
   if (!/^[A-Z0-9]{3,20}$/.test(code)) {
     return res.redirect('/admin/cupons?erro=codigo_invalido');
@@ -1373,14 +1385,20 @@ app.post('/admin/cupons', requireAdmin, express.urlencoded({ extended: false }),
   if (!influencerName) {
     return res.redirect('/admin/cupons?erro=nome_vazio');
   }
-  if (!Number.isFinite(commissionPercent) || commissionPercent <= 0 || commissionPercent > 50) {
+  // Comissão pode ser 0 (cupom promocional, sem influenciador de verdade
+  // sendo pago) — antes era obrigatória (> 0) porque só existia cupom de
+  // influenciador de verdade.
+  if (!Number.isFinite(commissionPercent) || commissionPercent < 0 || commissionPercent > 50) {
     return res.redirect('/admin/cupons?erro=comissao_invalida');
+  }
+  if (!Number.isInteger(limitePorPessoa) || limitePorPessoa < 1 || limitePorPessoa > 999) {
+    return res.redirect('/admin/cupons?erro=limite_invalido');
   }
 
   try {
     await pool.query(
-      `INSERT INTO influencer_coupons (code, influencer_name, commission_percent) VALUES ($1, $2, $3)`,
-      [code, influencerName, commissionPercent]
+      `INSERT INTO influencer_coupons (code, influencer_name, commission_percent, limite_por_pessoa) VALUES ($1, $2, $3, $4)`,
+      [code, influencerName, commissionPercent, limitePorPessoa]
     );
   } catch (err) {
     if (err.code === '23505') {
@@ -1389,7 +1407,7 @@ app.post('/admin/cupons', requireAdmin, express.urlencoded({ extended: false }),
     throw err;
   }
 
-  logAdminAcao(req, 'cupom_criado', `código ${code} (${influencerName}, ${commissionPercent}%)`);
+  logAdminAcao(req, 'cupom_criado', `código ${code} (${influencerName}, ${commissionPercent}%, limite ${limitePorPessoa}/pessoa)`);
   res.redirect('/admin/cupons');
 }));
 
