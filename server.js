@@ -2370,6 +2370,7 @@ app.get('/admin/seguranca', requireAdmin, asyncHandler(async (req, res) => {
       <section>
         <h2>Passo 2 — confirmar</h2>
         <p class="pedido-detalhe">Digite o código de 6 números que o app mostra agora. Só depois disso o segundo fator passa a valer.</p>
+        <p class="pedido-detalhe" style="background:#f6f1ec;padding:10px 14px;border-radius:10px;">Conferência: com a chave acima, o app deveria estar mostrando agora <b style="font-size:17px;letter-spacing:2px;">${(() => { const c = admin2fa.codigoDoPasso(estado.segredo, admin2fa.passoAtual()); return `${c.slice(0, 3)} ${c.slice(3)}`; })()}</b> (muda a cada 30 segundos; atualize a página com ⌘R pra ver o de agora). Se o app mostra outro número, ele está com uma chave antiga: apague o código de verificação do item no app Senhas e adicione de novo pelo link laranja.</p>
         <form method="POST" action="/admin/seguranca/confirmar" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
           ${campoCodigo()}
           <button type="submit" class="btn-mini btn-mini-primary">Confirmar e ligar</button>
