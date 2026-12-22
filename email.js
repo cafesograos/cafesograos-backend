@@ -83,7 +83,7 @@ function emailCliente(conteudoHtml) {
                 Café Só Grãos · Araraquara/SP<br>
                 <a href="https://wa.me/5516997622714" style="color:#D66B3E;text-decoration:none;">WhatsApp (16) 99762-2714</a>
                 &nbsp;·&nbsp;
-                <a href="mailto:contato@cafesograos.com.br" style="color:#D66B3E;text-decoration:none;">contato@cafesograos.com.br</a><br>
+                <a href="mailto:contato@cafesograos.com" style="color:#D66B3E;text-decoration:none;">contato@cafesograos.com</a><br>
                 <a href="https://www.cafesograos.com.br/privacidade.html" style="color:rgba(255,255,255,.55);text-decoration:none;">Política de Privacidade</a>
               </td>
             </tr>
