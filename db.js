@@ -361,6 +361,19 @@ async function initDb() {
       resolvido_em TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
+  // 21/12/2026: segundo fator do login do painel (ver admin-2fa.js). Uma
+  // linha só (id = 1). Fica FORA do backup (é credencial).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_2fa (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      segredo TEXT NOT NULL,
+      ativo BOOLEAN NOT NULL DEFAULT false,
+      ultimo_passo BIGINT,
+      codigos_recuperacao JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ativado_em TIMESTAMPTZ,
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
   // 18/12/2026: fotos que o cliente manda (reclamação, produto com
   // problema, comprovante) ficam guardadas pra o dono e o João verem na
   // conversa do painel — antes só ficava escrito "[foto enviada]".

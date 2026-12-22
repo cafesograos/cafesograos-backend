@@ -10,13 +10,13 @@ const BACKUP_ENCRYPTION_KEY = process.env.BACKUP_ENCRYPTION_KEY;
 // ficavam de fora as conversas completas, os textos do painel, quem pediu pra
 // não receber mensagem, consentimentos, carrinhos etc. Agora vai TODA tabela
 // do banco, menos as desta lista — tabela nova entra sozinha.
-//  - melhorenvio_tokens e whatsapp_auth: credencial, não dado (se perder,
+//  - melhorenvio_tokens, whatsapp_auth e admin_2fa: credencial, não dado (se perder,
 //    reautoriza); não faz sentido mandar por e-mail.
 //  - whatsapp_midias: fotos/vídeos, vão em e-mails separados (ver
 //    enviarMidiasDeReclamacao) pra não estourar o limite do e-mail.
 //  - whatsapp_entrada: fila de mensagens recebidas ainda não respondidas. Se
 //    voltasse num banco restaurado, a IA responderia de novo mensagens velhas.
-const FORA_DO_BACKUP = ['melhorenvio_tokens', 'whatsapp_auth', 'whatsapp_midias', 'whatsapp_entrada'];
+const FORA_DO_BACKUP = ['melhorenvio_tokens', 'whatsapp_auth', 'admin_2fa', 'whatsapp_midias', 'whatsapp_entrada'];
 
 const TELEFONES_COM_CASO = 'SELECT telefone_cliente FROM whatsapp_escalacoes UNION SELECT telefone_cliente FROM whatsapp_trocas_devolucoes';
 
