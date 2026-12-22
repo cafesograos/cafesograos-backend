@@ -1,6 +1,5 @@
 require('./instrument');
 require('dotenv').config();
-const Sentry = require('@sentry/node');
 const { agendarBackupDiario } = require('./backup');
 const { iniciarWhatsApp } = require('./whatsapp-oficial');
 const { initDb, pool } = require('./db');
@@ -29,9 +28,9 @@ require('./whatsapp-atendimento');
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 
-// Manda pro Sentry antes da rede de segurança final abaixo — precisa vir
-// depois de todas as rotas e antes de qualquer outro error handler.
-Sentry.setupExpressErrorHandler(app);
+// Erro de rota vai pro Sentry sozinho desde a versão 11 do Sentry (antes
+// precisava de Sentry.setupExpressErrorHandler aqui, que ficou obsoleto).
+// Conferido em tests/sentry.test.js.
 
 // Rede de segurança final: qualquer erro que escapou de uma rota (via
 // asyncHandler ou next(err) direto) cai aqui em vez de derrubar o processo.
