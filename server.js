@@ -2417,6 +2417,19 @@ app.post('/admin/seguranca/confirmar', requireAdmin, express.urlencoded({ extend
   const passo = admin2fa.verificarCodigo(estado.segredo, req.body?.codigo);
   if (passo == null) {
     falhasCodigo2fa.push(Date.now());
+    // Diagnóstico (sem gravar o código nem a chave): o número bate com a
+    // chave guardada em outro horário (relógio) ou não bate nunca (o app
+    // está com outra chave)?
+    const limpo = String(req.body?.codigo || '').replace(/\D/g, '');
+    let deslocamento = null;
+    if (limpo.length === 6) {
+      const agora = admin2fa.passoAtual();
+      for (let d = 2; d <= 2880 && deslocamento === null; d++) {
+        if (admin2fa.codigoDoPasso(estado.segredo, agora - d) === limpo) deslocamento = -d;
+        else if (admin2fa.codigoDoPasso(estado.segredo, agora + d) === limpo) deslocamento = d;
+      }
+    }
+    console.log(`[admin] 2fa_confirmar_falhou — ${limpo.length} digitos; ${deslocamento === null ? 'nao bate com a chave guardada em 24h (app com outra chave)' : `bate com ${deslocamento * 30}s de diferenca (relogio)`}`);
     return res.redirect('/admin/seguranca?msg=codigo');
   }
   const { codigos, hashes } = admin2fa.gerarCodigosRecuperacao();
