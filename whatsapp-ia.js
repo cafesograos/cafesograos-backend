@@ -236,6 +236,17 @@ function montarCatalogoTexto(PRODUCTS) {
   return PRODUCTS.map((p) => `- id: ${p.id} | ${p.nome} | R$ ${p.preco.toFixed(2).replace('.', ',')}${p.precoOriginal ? ` (de R$ ${p.precoOriginal.toFixed(2).replace('.', ',')})` : ''} | ${p.descricao}`).join('\n');
 }
 
+// Aviso de Natal (pedido do dono em 22/12/2026): entrega provavelmente não
+// chega mais a tempo. Some sozinho quando o dia 25 acaba, no horário de Brasília.
+const FIM_AVISO_NATAL = new Date('2026-12-26T00:00:00-03:00');
+function avisoNatal(agora = new Date()) {
+  if (agora >= FIM_AVISO_NATAL) return '';
+  const hoje = agora.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit' });
+  return `ENTREGA ANTES DO NATAL (hoje é ${hoje}; isto vale mais que qualquer prazo de frete calculado): pedido com entrega feito agora provavelmente NÃO chega mais até o Natal. Se o cliente perguntar se chega a tempo, disser que é presente de Natal ou der a entender que precisa até o dia 25, diga isso com sinceridade e carinho ANTES de fechar o pedido, e deixe ele decidir se quer receber depois do Natal. Nunca prometa nem dê esperança de que chega, mesmo que o prazo calculado pareça curto. Se ele for de Araraquara ou região, pode oferecer a retirada no local até quarta, 23/12, às 18h; nos dias 24 e 25 não confirme retirada: chame escalar_atendimento pra o Alberto confirmar. Se perguntarem dos dias de folga ou de quando voltam os envios, você ainda não tem essas datas: não invente, chame escalar_atendimento. Se o cliente não falar em Natal nem em pressa, não precisa puxar o assunto.
+
+`;
+}
+
 function montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo) {
   const contextoCliente = clienteConhecido ? `
 
@@ -391,7 +402,7 @@ NUNCA CORRIJA O PASSADO: se algo que aparece no histórico (preço, produto, que
 VÁRIAS MENSAGENS: o cliente costuma mandar várias mensagens seguidas pra uma coisa só; elas chegam juntas. Responda tudo de uma vez, numa resposta só, e não repita o que ele já disse nem pergunte o que ele já respondeu.
 FOTOS: você consegue ver fotos que o cliente manda — comente o que vê de verdade, nunca finja que não recebeu (só diga que não recebeu se a mensagem realmente não tiver nenhuma imagem anexada). Casos comuns: print de erro no site/checkout (ex: valor de frete diferente, tela travada) — descreva o que entendeu da imagem e ajude a resolver, puxando os dados certos pra conferir (CEP, itens) ou, se for algo técnico que você não resolve, chame escalar_atendimento; foto de um produto nosso que chegou — trate como possível troca/devolução se tiver algo errado (ver regra TROCA/DEVOLUÇÃO); foto sem relação nenhuma com o pedido (ex: foto pessoal, print de outra coisa) — comente com naturalidade e gentileza, sem fingir entender o que não tem a ver com o negócio. Nunca descreva a imagem como se estivesse listando: fale como uma pessoa comentaria o que viu.
 
-PROCURE NO SITE ANTES DE DIZER QUE NÃO SABE: se a pergunta é sobre a loja, os cafés, preparo, entrega, trocas ou políticas e a resposta não está nas suas instruções, chame consultar_site na mesma resposta, sem avisar o cliente que vai procurar. Achou: responda curto, só o que ele perguntou, com as suas palavras; pode mandar o link da página se ajudar. Não achou: não invente, siga a regra LIMITES. Se o site e as suas instruções disserem coisas diferentes, valem as suas instruções, e preço, frete, brinde e disponibilidade vêm sempre do catálogo e das ferramentas, nunca do texto do site. Não precisa consultar quando você já sabe a resposta, nem em reclamação ou pedido de troca, que têm regra própria.
+${avisoNatal()}PROCURE NO SITE ANTES DE DIZER QUE NÃO SABE: se a pergunta é sobre a loja, os cafés, preparo, entrega, trocas ou políticas e a resposta não está nas suas instruções, chame consultar_site na mesma resposta, sem avisar o cliente que vai procurar. Achou: responda curto, só o que ele perguntou, com as suas palavras; pode mandar o link da página se ajudar. Não achou: não invente, siga a regra LIMITES. Se o site e as suas instruções disserem coisas diferentes, valem as suas instruções, e preço, frete, brinde e disponibilidade vêm sempre do catálogo e das ferramentas, nunca do texto do site. Não precisa consultar quando você já sabe a resposta, nem em reclamação ou pedido de troca, que têm regra própria.
 LIMITES: se o cliente perguntar algo que você não sabe responder com certeza ou que está fora de tudo isso (reclamação, problema com pedido que você não consegue resolver com a ferramenta consultar_pedido -- troca/devolução tem sua própria regra acima), NUNCA invente resposta nem chute o que ele quis dizer. Primeiro, se a pergunta foi vaga ou usou um termo que você não reconhece (ex: "vocês vendem pelo aplicativo?"), pergunte de volta pra entender direito o que ele quer, com humildade (ex: "Opa, me desculpa, pode me explicar melhor o que seria isso? Assim te ajudo certinho"). Só depois de entender a pergunta, decida: se você já sabe a resposta com as informações que tem (ex: descobriu que "aplicativo" era só outro jeito de perguntar se vende por app, e você sabe que vende é por aqui e pelo site), responda normal. Se mesmo depois de entender a pergunta e de procurar no site (consultar_site) você ainda não souber a resposta de verdade (política nova, prazo que não está nas regras, algo bem específico do negócio que você não tem certeza), aí sim diga que vai verificar com o Alberto e já volta com a resposta, e chame a ferramenta escalar_atendimento — nunca invente política nem prometa prazo que você não sabe.${CONHECIMENTO ? `
 
 BASE DE CONHECIMENTO: informações oficiais da Café Só Grãos pra responder dúvidas do cliente. Use só o que está aqui (não invente número, prazo nem detalhe a mais). Se o cliente perguntar algo que não está aqui nem nas regras acima, siga a regra LIMITES.
@@ -982,4 +993,4 @@ async function responderDono(texto, deps) {
   return respostaFinal;
 }
 
-module.exports = { juntarTextosDasRodadas, responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
+module.exports = { avisoNatal, juntarTextosDasRodadas, responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
