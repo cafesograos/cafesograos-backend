@@ -15,22 +15,31 @@ function emData(iso, fn) {
 }
 const DEZEMBRO = '2026-12-15T12:00:00-03:00';
 
-test('frete grátis fora da Black Friday: Araraquara R$100, resto de SP R$300, Brasil R$500', () => {
+test('frete grátis fora da Black Friday: Araraquara R$100, Sul/Sudeste R$120, Brasil R$500', () => {
   emData(DEZEMBRO, () => {
     assert.equal(s.blackFridayAtiva(), false);
     // Araraquara (14800 a 14814)
     assert.equal(s.freteGratisParaCep('14800-000', 99.99), false);
     assert.equal(s.freteGratisParaCep('14800-000', 100), true);
     assert.equal(s.freteGratisParaCep('14814-999', 100), true);
-    // Ibaté (14815) já é "resto de SP"
+    // Ibaté (14815) já é "resto do Sul/Sudeste"
     assert.equal(s.freteGratisParaCep('14815-000', 100), false);
-    assert.equal(s.freteGratisParaCep('14815-000', 300), true);
+    assert.equal(s.freteGratisParaCep('14815-000', 120), true);
     // São Paulo capital
-    assert.equal(s.freteGratisParaCep('01310-100', 299.99), false);
-    assert.equal(s.freteGratisParaCep('01310-100', 300), true);
-    // Rio de Janeiro (fora de SP)
-    assert.equal(s.freteGratisParaCep('20040-000', 499.99), false);
-    assert.equal(s.freteGratisParaCep('20040-000', 500), true);
+    assert.equal(s.freteGratisParaCep('01310-100', 119.99), false);
+    assert.equal(s.freteGratisParaCep('01310-100', 120), true);
+    // Rio de Janeiro (fora de SP, mas Sudeste — decisão do dono em 22/12/2026 baixou de R$500 pra R$120)
+    assert.equal(s.freteGratisParaCep('20040-000', 119.99), false);
+    assert.equal(s.freteGratisParaCep('20040-000', 120), true);
+    // Minas Gerais (Sudeste)
+    assert.equal(s.freteGratisParaCep('30130-000', 120), true);
+    // Paraná (Sul)
+    assert.equal(s.freteGratisParaCep('80010-000', 120), true);
+    // Rio Grande do Sul (Sul)
+    assert.equal(s.freteGratisParaCep('90010-000', 120), true);
+    // Bahia (fora do Sul/Sudeste): continua precisando de R$500
+    assert.equal(s.freteGratisParaCep('40010-000', 499.99), false);
+    assert.equal(s.freteGratisParaCep('40010-000', 500), true);
     // CEP incompleto conta como Brasil (o maior limite)
     assert.equal(s.limiteFreteGratisParaCep('148'), 500);
   });

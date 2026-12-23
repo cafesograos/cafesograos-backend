@@ -16,13 +16,14 @@ const BACKEND_URL = process.env.RAILWAY_PUBLIC_DOMAIN
 // Único ponto de configuração da regra de frete grátis — mudar um valor
 // aqui reflete sozinho em /api/config (consumido pelo carrinho e pelos
 // textos do site) e em limiteFreteGratisParaCep() (usado no checkout de
-// verdade). Os três valores abaixo são os que já estavam valendo antes
-// desta refatoração (não foram alterados): Araraquara R$100, resto de SP
-// R$300, Brasil inteiro R$500.
+// verdade). Decisão do dono em 22/12/2026 ("Quero baixar"): baixou o limite
+// do Sul/Sudeste de R$300 pra R$120 (antes só valia pro resto de SP; agora
+// inclui também RJ, ES, MG, PR, SC e RS). Araraquara segue R$100, Brasil
+// inteiro fora do Sul/Sudeste segue R$500 — ver [[cafesograos-frete-gratis-120]].
 const FRETE_GRATIS = {
   faixas: [
     { escopo: 'araraquara-regiao', minimo: 100.00 },
-    { escopo: 'SP', minimo: 300.00 },
+    { escopo: 'sul-sudeste', minimo: 120.00 },
     { escopo: 'BR', minimo: 500.00 }
   ]
 };
@@ -145,7 +146,7 @@ function cepEhSP(cep) {
 }
 
 // Araraquara/SP tem limite de frete grátis mais baixo (R$100) que o resto do
-// estado (R$300) — regra do dono, já usada antes só na conversa da IA do
+// Sul/Sudeste (R$120) — regra do dono, já usada antes só na conversa da IA do
 // WhatsApp (que perguntava no chat em vez de olhar o CEP). Faixa 14800-14814
 // confirmada ao vivo via ViaCEP (buscas por rua em Araraquara só retornaram
 // CEPs nesse intervalo; 14815 já é Ibaté e 14820 já é Américo Brasiliense,
@@ -158,15 +159,29 @@ function cepEhAraraquara(cep) {
   return prefixo >= 14800 && prefixo <= 14814;
 }
 
+// Sul e Sudeste (SP, RJ, ES, MG, PR, SC, RS) têm limite de frete grátis mais
+// baixo (R$120) que o resto do Brasil — decisão do dono em 22/12/2026, que
+// baixou o que antes valia só pro resto de SP (R$300) e ampliou pra essa
+// região inteira. A faixa de CEP por região é fixa e pública (os 2 primeiros
+// dígitos do CEP já definem a região: 0 a 3 = Sudeste, 8 e 9 = Sul), não
+// precisa de consulta externa — mesmo princípio do cepEhSP: calculado no
+// servidor, só a partir do CEP, nunca de cidade/estado que o cliente informa.
+function cepEhSulSudeste(cep) {
+  const digitos = String(cep || '').replace(/\D/g, '');
+  if (digitos.length < 5) return false;
+  const prefixo = Number(digitos.slice(0, 5));
+  return prefixo <= 39999 || prefixo >= 80000;
+}
+
 // Valor mínimo de compra pra frete grátis num CEP — o mais baixo que a
-// pessoa consegue alcançar ali (Araraquara < resto de SP < Brasil inteiro,
+// pessoa consegue alcançar ali (Araraquara < Sul/Sudeste < Brasil inteiro,
 // que vale pra qualquer lugar). Usado tanto pra decidir frete grátis quanto
 // pra mostrar "faltam R$X" na barra de progresso do carrinho, sem duplicar
 // a regra em dois lugares.
 function limiteFreteGratisParaCep(cep) {
   if (blackFridayAtiva()) return BLACK_FRIDAY.minimoFrete;
   if (cepEhAraraquara(cep)) return freteGratisMinimo('araraquara-regiao');
-  if (cepEhSP(cep)) return freteGratisMinimo('SP');
+  if (cepEhSulSudeste(cep)) return freteGratisMinimo('sul-sudeste');
   return freteGratisMinimo('BR');
 }
 
@@ -439,6 +454,7 @@ module.exports = {
   enviarLaudoViaAtendimento,
   cepEhSP,
   cepEhAraraquara,
+  cepEhSulSudeste,
   limiteFreteGratisParaCep,
   freteGratisParaCep,
   subtotalComDescontoAplicado,
