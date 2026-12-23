@@ -7,7 +7,7 @@ const { PRODUCTS } = require('./products');
 const { calcularFrete } = require('./shipping');
 const { criarLinkPagamento } = require('./infinitepay');
 const { pool } = require('./db');
-const { BACKEND_URL, SITE_URL, blackFridayAtiva, copoBlackFridayParaSubtotal, freteGratisParaCep, reais, telefoneParaE164 } = require('./regras');
+const { BACKEND_URL, SITE_URL, blackFridayAtiva, copoBlackFridayParaSubtotal, freteGratisParaCep, limiteFreteGratisParaCep, reais, telefoneParaE164 } = require('./regras');
 const { RETIRADA_MARCADOR } = require('./html');
 const { OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA } = require('./whatsapp-envio');
 
@@ -154,7 +154,7 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // considera o produto existir no catálogo) — repassado pra IA poder
   // confirmar o benefício puxando do resultado da ferramenta em vez de só
   // recitar de memória o texto do prompt.
-  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem };
+  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, gratisAPartirDe: limiteFreteGratisParaCep(cep), copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem };
 }
 
 // Cria um pedido de verdade (com link de pagamento InfinitePay) a partir da
