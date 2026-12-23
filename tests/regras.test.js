@@ -153,3 +153,11 @@ test('celular que o WhatsApp manda sem o 9 vira o mesmo número do site', () => 
   assert.equal(telefoneParaE164('(34) 8888-7777'), '+5534988887777');
   assert.equal(telefoneParaE164('(16) 3333-4444'), '+551633334444');
 });
+
+test('mensagem que chega sem o 9 entra no sistema já com o 9', () => {
+  const { processarWebhookRecebido } = require('../whatsapp-oficial');
+  // Reação não dispara resposta: serve pra passar pela entrada sem esperar a IA.
+  const msg = { from: '553488887777', id: 'wamid.teste-nono', type: 'reaction', reaction: { emoji: '👍' } };
+  processarWebhookRecebido({ entry: [{ changes: [{ value: { messages: [msg] } }] }] });
+  assert.equal(msg.from, '5534988887777');
+});

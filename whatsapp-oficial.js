@@ -6,6 +6,7 @@
 // autenticada por token (WHATSAPP_TOKEN) contra a Graph API, e o número é
 // identificado pelo ID da conta (WHATSAPP_WABA_ID).
 
+const { comNonoDigito } = require('./telefone');
 const GRAPH_API_VERSION = 'v25.0';
 const GRAPH_API_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
@@ -387,7 +388,6 @@ async function transcreverAudio(buffer, mimeType) {
 // original fica guardado (soGuardar) pra conversa e o dossiê de reclamação.
 const TAMANHO_MAX_VIDEO_GUARDADO = 16 * 1024 * 1024;
 async function processarVideoRecebido(telefone, mediaId, legenda) {
-const { comNonoDigito } = require('./telefone');
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
