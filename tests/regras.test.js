@@ -45,6 +45,27 @@ test('frete grátis fora da Black Friday: Araraquara R$100, Sul/Sudeste R$120, B
   });
 });
 
+test('frete grátis depois do Natal: Sul/Sudeste perde o R$120, só São Paulo mantém R$300 (decisão do dono, 23/12/2026)', () => {
+  emData('2026-12-26T00:00:00-03:00', () => {
+    // Araraquara continua R$100, sem mudança
+    assert.equal(s.freteGratisParaCep('14800-000', 100), true);
+    // São Paulo capital: volta a R$300 (era R$120 até o Natal)
+    assert.equal(s.freteGratisParaCep('01310-100', 299.99), false);
+    assert.equal(s.freteGratisParaCep('01310-100', 300), true);
+    // Rio de Janeiro (Sudeste, fora de SP): perde o limite próprio e cai pro Brasil inteiro, R$500
+    assert.equal(s.freteGratisParaCep('20040-000', 120), false);
+    assert.equal(s.freteGratisParaCep('20040-000', 499.99), false);
+    assert.equal(s.freteGratisParaCep('20040-000', 500), true);
+    // Paraná (Sul, fora de SP): mesma coisa
+    assert.equal(s.freteGratisParaCep('80010-000', 120), false);
+    assert.equal(s.freteGratisParaCep('80010-000', 500), true);
+  });
+  // Um instante antes da virada ainda vale a regra de Natal (R$120 no Rio)
+  emData('2026-12-25T23:59:59-03:00', () => {
+    assert.equal(s.freteGratisParaCep('20040-000', 120), true);
+  });
+});
+
 test('Black Friday: fases pelas datas aprovadas', () => {
   assert.equal(emData('2026-11-26T23:59:59-03:00', s.blackFridayFase), 'antes');
   assert.equal(emData('2026-11-27T00:00:00-03:00', s.blackFridayFase), 'ativo');

@@ -21,16 +21,26 @@ const BACKEND_URL = process.env.RAILWAY_PUBLIC_DOMAIN
 // do Sul/Sudeste de R$300 pra R$120 (antes só valia pro resto de SP; agora
 // inclui também RJ, ES, MG, PR, SC e RS). Araraquara segue R$100, Brasil
 // inteiro fora do Sul/Sudeste segue R$500 — ver [[cafesograos-frete-gratis-120]].
+// Decisão do dono em 23/12/2026: essa baixa do Sul/Sudeste é só pro período
+// de Natal. A partir de FIM_FRETE_GRATIS_NATAL (ver limiteFreteGratisParaCep
+// abaixo) volta a regra de antes: R$300 só em São Paulo, resto do
+// Sul/Sudeste cai pro limite do Brasil inteiro (R$500).
 const FRETE_GRATIS = {
   faixas: [
     { escopo: 'araraquara-regiao', minimo: 100.00 },
     { escopo: 'sul-sudeste', minimo: 120.00 },
+    { escopo: 'sp', minimo: 300.00 },
     { escopo: 'BR', minimo: 500.00 }
   ]
 };
 function freteGratisMinimo(escopo) {
   return FRETE_GRATIS.faixas.find((f) => f.escopo === escopo).minimo;
 }
+// Fim da baixa de Natal do limite de frete grátis do Sul/Sudeste (decisão
+// do dono, 23/12/2026) — fuso -03:00 escrito na própria string, mesmo
+// motivo do BLACK_FRIDAY abaixo: Date.parse acerta sozinho não importa o
+// fuso do servidor nem do navegador de quem acessa.
+const FIM_FRETE_GRATIS_NATAL = '2026-12-26T00:00:00-03:00';
 
 // Regra da Black Friday 2026 (manual do Gustavo, 26/11/2026 — aprovado pelo
 // dono). Horários com o fuso -03:00 escrito na própria string: Date.parse
@@ -179,10 +189,16 @@ function cepEhSulSudeste(cep) {
 // que vale pra qualquer lugar). Usado tanto pra decidir frete grátis quanto
 // pra mostrar "faltam R$X" na barra de progresso do carrinho, sem duplicar
 // a regra em dois lugares.
+// Depois do Natal (FIM_FRETE_GRATIS_NATAL), o Sul/Sudeste deixa de ter
+// limite próprio: só São Paulo mantém R$300, o resto cai pro limite do
+// Brasil inteiro (R$500) — regra de antes de 22/12/2026.
 function limiteFreteGratisParaCep(cep) {
   if (blackFridayAtiva()) return BLACK_FRIDAY.minimoFrete;
   if (cepEhAraraquara(cep)) return freteGratisMinimo('araraquara-regiao');
-  if (cepEhSulSudeste(cep)) return freteGratisMinimo('sul-sudeste');
+  if (Date.now() < Date.parse(FIM_FRETE_GRATIS_NATAL) && cepEhSulSudeste(cep)) {
+    return freteGratisMinimo('sul-sudeste');
+  }
+  if (cepEhSP(cep)) return freteGratisMinimo('sp');
   return freteGratisMinimo('BR');
 }
 
