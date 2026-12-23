@@ -142,3 +142,14 @@ test('catálogo: ids únicos, preço válido e os produtos de brinde existem', (
   assert.ok(ids.includes('copo-termico-350'), 'copo da Black Friday sumiu do catálogo');
   assert.ok(ids.includes('drip-coffee-caixa-10'), 'Drip Coffee do brinde sumiu do catálogo');
 });
+
+test('celular que o WhatsApp manda sem o 9 vira o mesmo número do site', () => {
+  const { comNonoDigito } = require('../telefone');
+  const { telefoneParaE164 } = require('../regras');
+  assert.equal(comNonoDigito('553488887777'), '5534988887777');
+  assert.equal(comNonoDigito('5534988887777'), '5534988887777');
+  assert.equal(comNonoDigito('551633334444'), '551633334444'); // fixo
+  assert.equal(comNonoDigito('41791234567'), '41791234567'); // Suíça
+  assert.equal(telefoneParaE164('(34) 8888-7777'), '+5534988887777');
+  assert.equal(telefoneParaE164('(16) 3333-4444'), '+551633334444');
+});

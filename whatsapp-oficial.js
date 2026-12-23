@@ -173,6 +173,7 @@ async function retomarMensagensPerdidas() {
       // Já está na memória DESTE processo: está na espera normal, não se perdeu.
       if (jaProcessada(id)) continue;
       console.log(`[whatsapp-oficial] retomando mensagem ${id}, que ficou sem resposta num reinício.`);
+      corpo.from = comNonoDigito(corpo.from);
       idsEmEspera.set(corpo.from, [...(idsEmEspera.get(corpo.from) || []), id]);
       tratarMensagemRecebida(corpo);
     }
@@ -386,6 +387,7 @@ async function transcreverAudio(buffer, mimeType) {
 // original fica guardado (soGuardar) pra conversa e o dossiê de reclamação.
 const TAMANHO_MAX_VIDEO_GUARDADO = 16 * 1024 * 1024;
 async function processarVideoRecebido(telefone, mediaId, legenda) {
+const { comNonoDigito } = require('./telefone');
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
@@ -718,8 +720,8 @@ function processarWebhookRecebido(body) {
       }
 
       for (const msg of valor?.messages || []) {
-        const telefone = msg.from;
-        if (!telefone) continue;
+        if (!msg.from) continue;
+        msg.from = comNonoDigito(msg.from);
         if (msg.id && jaProcessada(msg.id)) {
           console.log(`[whatsapp-oficial] mensagem ${msg.id} já processada (reentrega da Meta) — ignorada.`);
           continue;

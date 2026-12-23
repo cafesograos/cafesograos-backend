@@ -555,6 +555,17 @@ async function initDb() {
   // exatamente essa expressão que a consulta de primeira compra usa.
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_email_norm ON orders (lower(trim(customer_email)));`);
+  // 23/12/2026: conversas antigas gravadas sem o 9 do celular (ver
+  // comNonoDigito em telefone.js) passam pro mesmo número que o site usa. Só
+  // acrescenta o 9; rodar de novo não muda nada.
+  for (const [tabela, coluna] of [['whatsapp_mensagens', 'phone'], ['whatsapp_midias', 'phone'], ['whatsapp_followups', 'phone'],
+    ['whatsapp_escalacoes', 'telefone_cliente'], ['whatsapp_trocas_devolucoes', 'telefone_cliente'], ['whatsapp_reclamacoes_resolvidas', 'telefone']]) {
+    await pool.query(
+      `UPDATE ${tabela} t SET ${coluna} = left(${coluna}, 4) || '9' || right(${coluna}, 8)
+       WHERE ${coluna} ~ '^55[1-9][0-9][6-9][0-9]{7}$'
+         ${tabela === 'whatsapp_reclamacoes_resolvidas' ? `AND NOT EXISTS (SELECT 1 FROM ${tabela} o WHERE o.${coluna} = left(t.${coluna}, 4) || '9' || right(t.${coluna}, 8))` : ''}`
+    );
+  }
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders (customer_phone);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_discounts_email_norm ON discounts (lower(trim(customer_email)));`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews (status);`);

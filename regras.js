@@ -3,6 +3,7 @@
 // de lugar, sem alteração.)
 
 const { PRODUCTS } = require('./products');
+const { comNonoDigito } = require('./telefone');
 const { enviarImagemWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 
@@ -305,7 +306,7 @@ function telefoneParaE164(telefoneRaw) {
     digitos = digitos.slice(2);
   }
   if (digitos.length < 10 || digitos.length > 11) return null;
-  return '+55' + digitos;
+  return comNonoDigito('+55' + digitos);
 }
 
 // Compara o que a InfinitePay confirma como pago (status.amount, em

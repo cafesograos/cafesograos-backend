@@ -146,3 +146,16 @@ test('painel: ligar o segundo fator e entrar com senha + código', { skip: pular
   r = await req('POST', '/admin/login/codigo', { codigo: recuperacao[0] });
   assert.equal(r.status, 401);
 });
+
+test('conversa sem o 9 é reunida com o pedido do site', { skip: pular }, async () => {
+  await pool.query(`INSERT INTO whatsapp_mensagens (phone, role, content) VALUES ('553488887777', 'user', 'cadê meu pedido?'), ('551633334444', 'user', 'fixo')`);
+  await pool.query(`INSERT INTO whatsapp_reclamacoes_resolvidas (telefone, resolvido_em) VALUES ('553488887777', now()), ('5534988887777', now())`);
+  await pool.query(`INSERT INTO orders (status, customer_name, customer_phone, items, total, shipping_cost) VALUES ('pending', 'Teste Nove', '34988887777', '[]', 10, 0)`);
+  await initDb();
+  await initDb();
+  const { rows } = await pool.query(`SELECT phone FROM whatsapp_mensagens WHERE phone LIKE '%8887777' OR phone LIKE '%33334444' ORDER BY phone`);
+  assert.deepEqual(rows.map((r) => r.phone), ['551633334444', '5534988887777']);
+  const { consultarPedidoPorTelefone } = require('../atendimento');
+  const { comNonoDigito } = require('../telefone');
+  assert.equal((await consultarPedidoPorTelefone(comNonoDigito('553488887777'))).encontrado, true);
+});
