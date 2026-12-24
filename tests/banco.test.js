@@ -159,3 +159,18 @@ test('conversa sem o 9 é reunida com o pedido do site', { skip: pular }, async 
   const { comNonoDigito } = require('../telefone');
   assert.equal((await consultarPedidoPorTelefone(comNonoDigito('553488887777'))).encontrado, true);
 });
+
+test('conversa parada: depois de 24h só vai para quem autorizou no site', { skip: pular }, async () => {
+  const { motivoParaNaoRetomarConversa } = require('../automacoes');
+  const escreveu = (fone, horas) => pool.query(
+    `INSERT INTO whatsapp_mensagens (phone, role, content, created_at) VALUES ($1, 'user', 'quanto custa o tradicional?', now() - $2 * interval '1 hour')`,
+    [fone, horas]
+  );
+  await escreveu('5511900000001', 13);
+  await escreveu('5511900000002', 25);
+  await escreveu('5511900000003', 25);
+  await pool.query(`INSERT INTO leads (name, phone, cadastro_popup, created_at) VALUES ('Teste', '(11) 90000-0003', true, now())`);
+  assert.equal(await motivoParaNaoRetomarConversa('5511900000001'), null);
+  assert.match(await motivoParaNaoRetomarConversa('5511900000002'), /24h/);
+  assert.equal(await motivoParaNaoRetomarConversa('5511900000003'), null);
+});

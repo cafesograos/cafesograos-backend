@@ -5,7 +5,7 @@
 const { executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 const { dentroDoHorarioComercial, nomeDoTelefone, telefoneParaE164 } = require('./regras');
-const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
+const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
 
 async function processarFilaBoasVindasWhatsApp() {
   if (!pool || getStatusWhatsApp() !== 'conectado') return;
@@ -580,6 +580,9 @@ async function motivoParaNaoRetomarConversa(phone) {
   // nada: não existe conversa pra retomar.
   if (/^\[o cliente mandou um tipo de mensagem que você não consegue ver por aqui( — tipo: [^\]]*)?\]$/.test(texto)) return 'última mensagem não era legível';
   if (texto.length <= 60 && PADRAO_DESPEDIDA.test(texto.normalize('NFC'))) return 'já tinha se despedido';
+  // 23/12/2026 (ok do dono): passadas 24h da última mensagem do cliente, a
+  // Meta só deixa a loja puxar assunto com quem autorizou receber mensagens.
+  if (!(await clienteDentroDaJanela24h(phone)) && !(await temConsentimentoMarketingWhatsApp(phone))) return 'passou de 24h e não autorizou mensagens';
   return null;
 }
 
