@@ -4,7 +4,7 @@
 
 const { executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
-const { dentroDoHorarioComercial, nomeDoTelefone, telefoneParaE164 } = require('./regras');
+const { SEM_NOME, dentroDoHorarioComercial, nomeDoTelefone, nomeParaMensagem, telefoneParaE164 } = require('./regras');
 const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
 
 async function processarFilaBoasVindasWhatsApp() {
@@ -457,9 +457,10 @@ async function processarFilaCobrancaPagamentoPendente() {
       if (telefone) {
         const primeiroNome = String(pedido.customer_name || '').trim();
         try {
-          const modelo = pedido.contagem === 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_pagamento)
+          const comNumero = nomeParaMensagem(primeiroNome) !== SEM_NOME && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.pagamento_numero);
+          const modelo = comNumero ? WHATSAPP_TEMPLATES.pagamento_numero : pedido.contagem === 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_pagamento)
             ? WHATSAPP_TEMPLATES.lembrete_pagamento : WHATSAPP_TEMPLATES.cobranca_pendente;
-          await enviarTemplateWhatsApp(telefone, modelo, { nome_cliente: primeiroNome });
+          await enviarTemplateWhatsApp(telefone, modelo, { nome_cliente: primeiroNome, ...(comNumero ? { numero_pedido: pedido.id } : {}) });
           console.log(`WhatsApp de cobrança de pagamento pendente enviado pro pedido #${pedido.id}.`);
         } catch (err) {
           console.error(`Falha ao enviar WhatsApp de cobrança pro pedido #${pedido.id}:`, err.message);
