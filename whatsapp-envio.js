@@ -256,6 +256,9 @@ const WHATSAPP_TEMPLATES = {
   lembrete_brinde: 'lembrete_brinde_alberto_v1',
   confirmacao_compra: 'confirmacao_pedido_v2',
   feedback_pedido: 'feedback_pedido_cafe_v2',
+  // 23/12/2026: cita o número do pedido (regra da Meta pra Utilidade) e
+  // pergunta se chegou, sem afirmar. Usado assim que a Meta aprovar.
+  feedback_numero: 'feedback_pedido_numero_v1',
   lembrete_recompra: 'lembrete_recompra_cafe_v2',
   // Aviso pro dono quando a IA escala um atendimento — o número pessoal dele
   // normalmente nunca mandou mensagem pro número da loja, então isso também

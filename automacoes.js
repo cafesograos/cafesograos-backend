@@ -117,7 +117,9 @@ async function processarFilaFeedbackWhatsApp() {
       } else if (telefone) {
         const primeiroNome = String(pedido.customer_name || '').trim();
         try {
-          await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.feedback_pedido, { nome_cliente: primeiroNome });
+          const comNumero = nomeParaMensagem(primeiroNome) !== SEM_NOME && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.feedback_numero);
+          await enviarTemplateWhatsApp(telefone, comNumero ? WHATSAPP_TEMPLATES.feedback_numero : WHATSAPP_TEMPLATES.feedback_pedido,
+            { nome_cliente: primeiroNome, ...(comNumero ? { numero_pedido: pedido.id } : {}) });
           console.log(`WhatsApp de feedback enviado pro pedido #${pedido.id}.`);
         } catch (err) {
           console.error(`Falha ao enviar WhatsApp de feedback pro pedido #${pedido.id}:`, err.message);
