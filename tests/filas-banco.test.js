@@ -129,6 +129,8 @@ test('conversa parada não vai pra quem espera a entrega', { skip: pular }, asyn
 test('consultar pedido devolve o link que ainda vale', { skip: pular }, async () => {
   const link = async () => (await atend.consultarPedidoPorTelefone(`55${FONE}`)).link_para_pagar;
   const id = await pedido({ status: 'pending', link_pagamento: 'https://pagar.teste/1' });
+  const achado = await atend.consultarPedidoPorTelefone(`55${FONE}`);
+  assert.deepEqual([achado.total_com_frete, achado.frete], [50, 18]);
   assert.equal(await link(), 'https://pagar.teste/1');
   await pool.query(`UPDATE orders SET finalizar_token = 'abc' WHERE id = $1`, [id]);
   assert.match(await link(), /\/finalizar\.html#abc$/);

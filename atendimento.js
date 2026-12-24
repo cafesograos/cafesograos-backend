@@ -308,7 +308,7 @@ async function consultarPedidoPorTelefone(telefone) {
   // como a pessoa digitou (sem "55" na frente), mas o WhatsApp sempre manda
   // com "55"; comparação exata nunca bateria entre os dois canais.
   const { rows } = await pool.query(
-    `SELECT id, status, items, total, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at, finalizar_token, link_pagamento FROM orders
+    `SELECT id, status, items, total, shipping_cost, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at, finalizar_token, link_pagamento FROM orders
      WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11)
      ORDER BY created_at DESC LIMIT 4`,
     [telefone]
@@ -330,7 +330,8 @@ async function consultarPedidoPorTelefone(telefone) {
       data_da_compra: new Date(r.created_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
     })),
     status: o.status,
-    total: Number(o.total),
+    total_com_frete: Number(o.total),
+    frete: Number(o.shipping_cost) || 0,
     itens: o.items,
     link_para_pagar: linkParaPagar(o),
     // Nunca o marcador RETIRADA_MARCADOR aqui — ele não é um código de
