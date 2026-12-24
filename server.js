@@ -7,7 +7,7 @@ const { app } = require('./app');
 const { BLACK_FRIDAY, FRETE_GRATIS, SEM_NOME, TEMPLATES_SEM_NOME, blackFridayAtiva, blackFridayBeneficios, blackFridayFase, cepEhAraraquara, cepEhSP, cepEhSulSudeste, cnpjValido, cpfValido, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164, valorPagoBateComTotal } = require('./regras');
 const { destinoSeguro } = require('./html');
 const { liberarCupomDePendentesAbandonados, processarFilaSistemaVendas, reconciliarPedidosPendentes } = require('./pedidos');
-const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, atualizarEntregas, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
+const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, atualizarEntregas, lembrarDonoCasosParados, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
 const { processarRelatorioSemanal } = require('./relatorio-semanal');
 
 // Módulos que só registram rotas/tarefas ao carregar (ordem importa: é a
@@ -75,6 +75,7 @@ if (require.main === module) initDb().catch((err) => {
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaReengajamentoWhatsApp, 60 * 60 * 1000);
     setInterval(processarCampanhaLembreteBrinde, 5 * 60 * 1000);
+    setInterval(lembrarDonoCasosParados, 5 * 60 * 1000);
     setInterval(() => processarRelatorioSemanal(), 10 * 60 * 1000);
     setInterval(processarFilaSistemaVendas, 10 * 60 * 1000);
     setInterval(processarFilaFollowUpInteresse, 60 * 60 * 1000);

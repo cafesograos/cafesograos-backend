@@ -102,7 +102,14 @@ test('saudação automática não vira relatório; sem o modelo novo usa o aviso
 });
 
 test('outro telefone não é tratado como equipe', { skip: pular }, async () => {
-  assert.equal(await rel.ehTelefoneDoRelatorio('5511900000001'), false);
+  assert.equal(await rel.membroDaEquipe('5511900000001'), null);
   await config('relatorio_semanal_telefone', '');
-  assert.equal(await rel.ehTelefoneDoRelatorio(''), false);
+  assert.equal(await rel.membroDaEquipe(''), null);
+});
+
+test('o que o João escreve vai pro dono, não pra IA', { skip: pular }, async () => {
+  await handler(envio.JOAO_FINANCEIRO_WHATSAPP_NUMBER, 'já falei com o cliente', null, []);
+  assert.deepEqual(modelos.map((m) => m.slice(0, 2)), [[envio.OWNER_WHATSAPP_NUMBER, 'mensagem_da_equipe_v1']]);
+  assert.equal(modelos[0][2].nome_equipe, 'João');
+  assert.equal(textos.length, 1);
 });

@@ -139,3 +139,28 @@ test('consultar pedido devolve o link que ainda vale', { skip: pular }, async ()
   await pool.query(`UPDATE orders SET created_at = now(), status = 'approved' WHERE id = $1`, [id]);
   assert.equal(await link(), null);
 });
+
+test('caso parado há 1h: lembra o dono uma vez só', { skip: pular }, async () => {
+  const caso = (fone, horas, campos = '') => pool.query(
+    `INSERT INTO whatsapp_escalacoes (telefone_cliente, motivo, created_at${campos && ', respondido_em'}) VALUES ($1, 'quer desconto', now() - $2 * interval '1 hour'${campos && ', now()'})`, [fone, horas]);
+  await pool.query('DELETE FROM whatsapp_reclamacoes_resolvidas');
+  await caso(`55${FONE}`, 0.5);
+  assert.equal(await rodar('lembrarDonoCasosParados'), 0, 'ainda não deu 1h');
+  await caso(`55${FONE}`, 2);
+  await caso(`55${FONE}`, 1.5);
+  await caso('5511900000002', 30);
+  await caso('5511900000003', 3);
+  await caso('5511900000003', 2, 'x');
+  await caso('5511900000004', 2);
+  await pool.query(`INSERT INTO whatsapp_reclamacoes_resolvidas (telefone) VALUES ('5511900000004')`);
+  assert.equal(await rodar('lembrarDonoCasosParados'), 1, 'um por cliente; velho, respondido e resolvido não');
+  assert.equal(await rodar('lembrarDonoCasosParados'), 0);
+});
+
+test('quantidade grande não é cortada', () => {
+  if (pular) return;
+  assert.equal(atend.validarItensViaAtendimento([{ produtoId: 'cafe', quantity: 20 }]).length, 0);
+  const { PRODUCTS } = require('../products');
+  assert.equal(atend.validarItensViaAtendimento([{ produtoId: PRODUCTS[0].id, quantity: 40 }])[0].quantity, 40);
+  assert.throws(() => atend.validarItensViaAtendimento([{ produtoId: PRODUCTS[0].id, quantity: 5000 }]), /confirme a quantidade/);
+});

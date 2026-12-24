@@ -6,7 +6,7 @@ const { executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, template
 const { pool } = require('./db');
 const { rastrearEtiquetas } = require('./shipping');
 const { SEM_NOME, dentroDoHorarioComercial, nomeDoTelefone, nomeParaMensagem, telefoneParaE164 } = require('./regras');
-const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
+const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, motivoComLinkConversa, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
 
 async function processarFilaBoasVindasWhatsApp() {
   if (!pool || getStatusWhatsApp() !== 'conectado') return;
@@ -725,7 +725,46 @@ async function processarFilaRetomarConversaWhatsApp() {
   }
 }
 
+// 24/12/2026, pedido do dono: se um caso passado pra ele ficar 1h sem resposta,
+// avisa de novo, uma vez só por caso. Só das 7h às 20h; o que venceu de noite
+// sai às 7h. Com mais de 24h não lembra: já não dá pra responder ao cliente em
+// texto livre. Caso marcado como resolvido no painel não conta.
+async function lembrarDonoCasosParados() {
+  if (!pool || getStatusWhatsApp() !== 'conectado' || !dentroDoHorarioComercial()) return;
+  try {
+    const { rows } = await pool.query(
+      `UPDATE whatsapp_escalacoes e SET lembrete_em = now()
+       WHERE respondido_em IS NULL AND lembrete_em IS NULL
+         AND created_at <= now() - interval '1 hour' AND created_at > now() - interval '24 hours'
+         AND NOT EXISTS (SELECT 1 FROM whatsapp_escalacoes r
+           WHERE RIGHT(r.telefone_cliente, 11) = RIGHT(e.telefone_cliente, 11) AND r.respondido_em > e.created_at)
+         AND NOT EXISTS (SELECT 1 FROM whatsapp_reclamacoes_resolvidas s
+           WHERE RIGHT(s.telefone, 11) = RIGHT(e.telefone_cliente, 11) AND s.resolvido_em >= e.created_at)
+       RETURNING id, telefone_cliente, motivo, created_at`
+    );
+    const porTelefone = new Map();
+    for (const r of rows.sort((a, b) => a.created_at - b.created_at)) {
+      const chave = String(r.telefone_cliente).replace(/\D/g, '').slice(-11);
+      porTelefone.set(chave, { ...r, ids: [...(porTelefone.get(chave)?.ids || []), r.id] });
+    }
+    for (const c of porTelefone.values()) {
+      try {
+        await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, {
+          telefone_cliente: c.telefone_cliente,
+          motivo: motivoComLinkConversa(`LEMBRETE, esperando sua resposta há mais de 1 hora: ${c.motivo || 'não especificado'}`, c.telefone_cliente, '/admin')
+        });
+      } catch (err) {
+        await pool.query('UPDATE whatsapp_escalacoes SET lembrete_em = NULL WHERE id = ANY($1)', [c.ids]);
+        console.error('Falha ao lembrar o dono de um caso parado:', err.message);
+      }
+    }
+  } catch (err) {
+    console.error('Erro ao procurar casos sem resposta do dono:', err.message);
+  }
+}
+
 module.exports = {
+  lembrarDonoCasosParados,
   atualizarEntregas,
   processarFilaBoasVindasWhatsApp,
   processarFilaFeedbackWhatsApp,

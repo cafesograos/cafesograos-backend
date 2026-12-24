@@ -50,16 +50,22 @@ async function brindeQuantidadeViaAtendimento(telefone) {
 }
 
 // Resolve os itens que a IA mandou (produtoId + quantity) contra o catálogo
-// real do servidor, descartando produto desconhecido e limitando a
-// quantidade a 10 — extraído pelo mesmo motivo das duas funções acima: a
+// real do servidor, descartando produto desconhecido — extraído pelo mesmo motivo das duas funções acima: a
 // prévia de frete e a criação real do pedido precisam validar os itens do
 // mesmo jeito, senão um item que a prévia aceita mas o pedido real rejeita
 // (ou vice-versa) faz os dois discordarem sobre o que está sendo calculado.
+// 24/12/2026, decisão do dono: escritório compra quantos pacotes quiser pela
+// IA. Antes cortava em 10 sem avisar (quem pedia 20 recebia pedido de 10).
+// Número absurdo vira erro, nunca corte calado.
+const MAXIMO_POR_ITEM = 500;
 function validarItensViaAtendimento(itens) {
+  if ((itens || []).some((item) => parseInt(item.quantity) > MAXIMO_POR_ITEM)) {
+    throw new Error(`Mais de ${MAXIMO_POR_ITEM} unidades do mesmo item: confirme a quantidade com o cliente. Se for isso mesmo, chame escalar_atendimento.`);
+  }
   return (itens || [])
     .map((item) => ({
       produto: PRODUCTS.find((p) => p.id === item.produtoId),
-      quantity: Math.min(10, Math.max(0, parseInt(item.quantity) || 0))
+      quantity: Math.max(0, parseInt(item.quantity) || 0)
     }))
     .filter(({ produto, quantity }) => produto && quantity > 0);
 }

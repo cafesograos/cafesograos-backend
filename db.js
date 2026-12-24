@@ -445,6 +445,8 @@ async function initDb() {
       respondido_em TIMESTAMPTZ
     );
   `);
+  // Lembrete pro dono depois de 1h sem resposta (ver lembrarDonoCasosParados).
+  await pool.query(`ALTER TABLE whatsapp_escalacoes ADD COLUMN IF NOT EXISTS lembrete_em TIMESTAMPTZ;`);
 
   // Pedido de troca/devolução que o cliente fez pela IA (ver
   // notificarTrocaDevolucao em server.js) — tabela separada da fila de

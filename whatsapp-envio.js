@@ -279,6 +279,8 @@ const WHATSAPP_TEMPLATES = {
   // Relatório semanal da equipe (ver relatorio-semanal.js).
   relatorio_semanal: 'relatorio_semanal_equipe_v1',
   relatorio_resposta: 'relatorio_semanal_resposta_v1',
+  // Resposta do João a um aviso, repassada pro dono (ver relatorio-semanal.js).
+  mensagem_equipe: 'mensagem_da_equipe_v1',
   // Pedido postado, com código de rastreio (ver avisarEnvioWhatsApp).
   pedido_enviado: 'pedido_enviado_rastreio_v1',
   // Retomar conversa esfriada (ver processarFilaRetomarConversaWhatsApp) —

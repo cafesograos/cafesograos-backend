@@ -9,7 +9,7 @@ const Sentry = require('@sentry/node');
 const { enviarMensagemWhatsApp, executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 const { salvarMensagem, salvarRespostaAssistente } = require('./whatsapp-ia');
-const { OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, motivoComLinkConversa, pareceMensagemDeRobo } = require('./whatsapp-envio');
+const { JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, motivoComLinkConversa, pareceMensagemDeRobo } = require('./whatsapp-envio');
 
 const PRIMEIRO_ENVIO = '2026-12-28';
 const CONFIRMACAO = 'Recebi! Já passei para o Alberto 😊';
@@ -67,14 +67,18 @@ async function processarRelatorioSemanal(agora = new Date()) {
   }
 }
 
-async function ehTelefoneDoRelatorio(telefone) {
-  if (!pool) return false;
+// João ou a pessoa do relatório semanal; null pra todo o resto (clientes).
+async function membroDaEquipe(telefone) {
+  if (!pool) return null;
+  const final = String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (final === JOAO_FINANCEIRO_WHATSAPP_NUMBER.slice(-11)) return { nome: 'João' };
   const cadastrado = (await buscarMensagemConfig('relatorio_semanal_telefone')).replace(/\D/g, '').slice(-11);
-  return cadastrado.length === 11 && cadastrado === String(telefone || '').replace(/\D/g, '').slice(-11);
+  if (cadastrado.length !== 11 || cadastrado !== final) return null;
+  return { nome: await buscarMensagemConfig('relatorio_semanal_nome'), relatorio: true };
 }
 
 // Tudo que essa pessoa escreve pro número da loja vai pro dono.
-async function tratarRespostaDoRelatorio(telefone, texto, imagens = []) {
+async function tratarMensagemDaEquipe({ nome, relatorio }, telefone, texto, imagens = []) {
   const conteudo = texto || '[mandou uma foto ou arquivo]';
   const { rows: jaConfirmou } = await pool.query(
     `SELECT 1 FROM whatsapp_mensagens WHERE phone = $1 AND role = 'assistant' AND created_at > now() - interval '12 hours' LIMIT 1`,
@@ -91,12 +95,12 @@ async function tratarRespostaDoRelatorio(telefone, texto, imagens = []) {
   if (pareceMensagemDeRobo(texto)) return;
   let avisou = false;
   try {
-    const nome = await buscarMensagemConfig('relatorio_semanal_nome');
     const resposta = motivoComLinkConversa(conteudo, telefone, '/admin');
-    if (await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.relatorio_resposta)) {
-      await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.relatorio_resposta, { nome_equipe: nome, resposta });
+    const modelo = relatorio ? WHATSAPP_TEMPLATES.relatorio_resposta : WHATSAPP_TEMPLATES.mensagem_equipe;
+    if (await templateAprovadoWhatsApp(modelo)) {
+      await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, modelo, { nome_equipe: nome, resposta });
     } else {
-      await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: `${nome} (equipe)`, motivo: `Relatório da semana: ${resposta}` });
+      await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: `${nome} (equipe)`, motivo: `${relatorio ? 'Relatório da semana' : 'Mensagem da equipe'}: ${resposta}` });
     }
     avisou = true;
   } catch (err) {
@@ -113,6 +117,6 @@ async function tratarRespostaDoRelatorio(telefone, texto, imagens = []) {
 module.exports = {
   periodoDoRelatorio,
   processarRelatorioSemanal,
-  ehTelefoneDoRelatorio,
-  tratarRespostaDoRelatorio,
+  membroDaEquipe,
+  tratarMensagemDaEquipe,
 };
