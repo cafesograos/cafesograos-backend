@@ -88,6 +88,9 @@ async function initDb() {
   // aprovado, cancelado etc.) antes da próxima rodada.
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_cobranca_contagem INTEGER DEFAULT 0;`);
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_cobranca_enviado_em TIMESTAMPTZ;`);
+  // Quando a transportadora entregou de verdade (ver atualizarEntregas em
+  // automacoes.js): o pedido de opinião só sai depois disso.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS entregue_em TIMESTAMPTZ;`);
   // Código de rastreio que o cliente já recebeu no WhatsApp (ver avisarEnvioWhatsApp).
   await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_envio_codigo TEXT;`);
   // Qual transportadora/modalidade a Melhor Envio escolheu como mais barata

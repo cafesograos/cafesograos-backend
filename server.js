@@ -7,7 +7,7 @@ const { app } = require('./app');
 const { BLACK_FRIDAY, FRETE_GRATIS, SEM_NOME, TEMPLATES_SEM_NOME, blackFridayAtiva, blackFridayBeneficios, blackFridayFase, cepEhAraraquara, cepEhSP, cepEhSulSudeste, cnpjValido, cpfValido, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164, valorPagoBateComTotal } = require('./regras');
 const { destinoSeguro } = require('./html');
 const { liberarCupomDePendentesAbandonados, processarFilaSistemaVendas, reconciliarPedidosPendentes } = require('./pedidos');
-const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
+const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, atualizarEntregas, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
 
 // Módulos que só registram rotas/tarefas ao carregar (ordem importa: é a
 // mesma ordem em que as rotas estavam no arquivo único).
@@ -66,7 +66,9 @@ if (require.main === module) initDb().catch((err) => {
     // a pedido do dono, depois de passar por instabilidade de conexão na
     // hora de reprocessar o represamento de contatos antigos.
     setInterval(processarFilaBoasVindasWhatsApp, 5 * 60 * 1000);
-    // Feedback (10 dias) e lembrete de recompra (30 dias) não são urgentes
+    atualizarEntregas();
+    setInterval(atualizarEntregas, 60 * 60 * 1000);
+    // Feedback (3 dias após a entrega) e lembrete de recompra (30 dias) não são urgentes
     // como o boas-vindas — de hora em hora é mais que suficiente.
     setInterval(processarFilaFeedbackWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);

@@ -4,7 +4,7 @@
 
 const crypto = require('crypto');
 const { PRODUCTS } = require('./products');
-const { calcularFrete } = require('./shipping');
+const { calcularFrete, enderecoDoCep } = require('./shipping');
 const { criarLinkPagamento } = require('./infinitepay');
 const { pool } = require('./db');
 const { BACKEND_URL, SITE_URL, blackFridayAtiva, copoBlackFridayParaSubtotal, freteGratisParaCep, limiteFreteGratisParaCep, reais, telefoneParaE164 } = require('./regras');
@@ -117,6 +117,20 @@ setInterval(() => {
 // regra FRETE no prompt). Inclui o peso do brinde de boas-vindas e, durante
 // a Black, do copo de brinde — pra essa prévia bater com o valor que o
 // pedido real vai ter se ele fechar depois.
+const CEP_NAO_ENCONTRADO = 'CEP não encontrado. Peça pro cliente conferir o CEP e não chame o Alberto por isso.';
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
+
+// Confere o CEP com a cidade informada antes de criar o pedido: sem isso saía
+// pedido com CEP de uma cidade e endereço de outra (teste de 24/12/2026).
+// `local` null = não deu pra consultar o CEP, segue sem conferir.
+function conferirCepComCidade(local, cidade, estado) {
+  if (!local) return;
+  if (!local.encontrado) throw new Error(CEP_NAO_ENCONTRADO);
+  if (semAcento(local.cidade) !== semAcento(cidade) || semAcento(local.estado) !== semAcento(estado)) {
+    throw new Error(`Pedido NÃO criado: esse CEP é de ${local.cidade}/${local.estado}, mas o endereço informado é de ${cidade}/${estado}. Se for só outro jeito de escrever a mesma cidade, use "${local.cidade}" e "${local.estado}". Se não, pergunte ao cliente qual está certo, o CEP ou a cidade, e calcule o frete de novo se o CEP mudar.`);
+  }
+}
+
 async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // Falha explícita, igual criarPedidoViaAtendimento — sem isso,
   // brindeQuantidadeViaAtendimento sozinha trataria o pool ausente como "0
@@ -143,6 +157,8 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   const { produto: copoBlackProduto, pesoExtraKg: pesoCopoBlackKg } = copoBlackFridayParaSubtotal(subtotalCatalogo);
   const pesoTotalKg = pesoTotalKgSemCopo + pesoCopoBlackKg;
 
+  const local = await enderecoDoCep(cep);
+  if (local && !local.encontrado) throw new Error(CEP_NAO_ENCONTRADO);
   const freteCalculado = await calcularFrete(cep, pesoTotalKg, subtotalCatalogo);
   const freteGratis = freteGratisParaCep(cep, subtotalCatalogo);
 
@@ -154,7 +170,8 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // considera o produto existir no catálogo) — repassado pra IA poder
   // confirmar o benefício puxando do resultado da ferramenta em vez de só
   // recitar de memória o texto do prompt.
-  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, gratisAPartirDe: limiteFreteGratisParaCep(cep), copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem };
+  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, gratisAPartirDe: limiteFreteGratisParaCep(cep), copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem,
+    endereco_do_cep: local ? { rua: local.rua, bairro: local.bairro, cidade: local.cidade, estado: local.estado } : null };
 }
 
 // Cria um pedido de verdade (com link de pagamento InfinitePay) a partir da
@@ -163,7 +180,7 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
 // duas diferenças: aplica o brinde de boas-vindas automático (igual ao
 // checkout do site) e entende a regra especial de frete grátis de Araraquara.
 // Sem desconto por enquanto (decisão do dono, Araraquara/CRM ainda em teste).
-async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado }) {
+async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado, destinatario }) {
   if (!pool) throw new Error('Banco de dados não configurado.');
 
   const itensValidados = validarItensViaAtendimento(itens);
@@ -171,6 +188,14 @@ async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero
 
   if (!nome || !cep || !endereco || !numero || !bairro || !cidade || !estado) {
     throw new Error('Faltam dados obrigatórios do cliente ou do endereço.');
+  }
+  conferirCepComCidade(await enderecoDoCep(cep), cidade, estado);
+
+  // Presente: o pedido fica no nome de quem compra (é o CPF dele que vai na
+  // etiqueta) e quem recebe entra no complemento, que sai impresso nela.
+  const quemRecebe = String(destinatario || '').trim().slice(0, 60);
+  if (quemRecebe && semAcento(quemRecebe) !== semAcento(nome)) {
+    complemento = [String(complemento || '').trim(), `A/C ${quemRecebe}`].filter(Boolean).join(' - ');
   }
 
   // Brinde de boas-vindas (ver brindeQuantidadeViaAtendimento acima — fonte
@@ -267,6 +292,14 @@ async function pedidoParaFinalizar(token) {
 }
 const PEDIDO_NAO_ENCONTRADO = 'Este link não vale mais. Chame a gente no WhatsApp que mandamos um novo.';
 
+// Link que ainda serve pra pagar um pedido pendente, ou null. Pedido da IA vai
+// pela finalizar.html (falta o CPF); pedido do site já tem CPF e vai direto.
+function linkParaPagar(o) {
+  if (o.status !== 'pending' || Date.now() - new Date(o.created_at).getTime() > 14 * 24 * 60 * 60 * 1000) return null;
+  if (o.finalizar_token) return `${SITE_URL}/finalizar.html#${o.finalizar_token}`;
+  return o.link_pagamento || null;
+}
+
 // Usado pela ferramenta "consultar_pedido" da IA do WhatsApp — pega o pedido
 // mais recente desse telefone, sem precisar que o cliente informe o número.
 async function consultarPedidoPorTelefone(telefone) {
@@ -275,7 +308,7 @@ async function consultarPedidoPorTelefone(telefone) {
   // como a pessoa digitou (sem "55" na frente), mas o WhatsApp sempre manda
   // com "55"; comparação exata nunca bateria entre os dois canais.
   const { rows } = await pool.query(
-    `SELECT id, status, items, total, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at FROM orders
+    `SELECT id, status, items, total, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at, finalizar_token, link_pagamento FROM orders
      WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11)
      ORDER BY created_at DESC LIMIT 4`,
     [telefone]
@@ -299,6 +332,7 @@ async function consultarPedidoPorTelefone(telefone) {
     status: o.status,
     total: Number(o.total),
     itens: o.items,
+    link_para_pagar: linkParaPagar(o),
     // Nunca o marcador RETIRADA_MARCADOR aqui — ele não é um código de
     // rastreio de transportadora, e a IA leria literalmente o texto se
     // devolvêssemos ele neste campo. Os dois campos abaixo é que dizem pra
@@ -446,6 +480,8 @@ module.exports = {
   pedidoParaFinalizar,
   PEDIDO_NAO_ENCONTRADO,
   consultarPedidoPorTelefone,
+  conferirCepComCidade,
+  linkParaPagar,
   marcarInteresseSemFechamento,
   buscarClienteConhecido,
   vendasWhatsappHoje,

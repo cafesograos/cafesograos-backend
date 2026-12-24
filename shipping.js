@@ -74,6 +74,25 @@ function limparCep(cep) {
   return String(cep || '').replace(/\D/g, '');
 }
 
+// Endereço de um CEP pelo ViaCEP (o mesmo que o site consulta no carrinho).
+// Devolve { encontrado: false } se o CEP não existe e null se a consulta
+// falhou: nesse caso quem chama segue sem conferir, pra não travar a venda.
+async function enderecoDoCep(cep) {
+  const destino = limparCep(cep);
+  if (destino.length !== 8) return { encontrado: false };
+  try {
+    const res = await fetch(`https://viacep.com.br/ws/${destino}/json/`, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    const d = await res.json();
+    if (d.erro) return { encontrado: false };
+    if (!d.localidade || !d.uf) return null;
+    return { encontrado: true, rua: d.logradouro || '', bairro: d.bairro || '', cidade: d.localidade, estado: d.uf };
+  } catch (err) {
+    console.error('[frete] ViaCEP não respondeu, seguindo sem conferir o CEP:', err.message);
+    return null;
+  }
+}
+
 let tokenRefreshPromise = null;
 
 async function getValidToken() {
@@ -322,6 +341,7 @@ async function rastrearEtiquetas(meOrderIds) {
 module.exports = {
   calcularFrete,
   limparCep,
+  enderecoDoCep,
   inserirNoCarrinho,
   comprarEtiquetas,
   gerarEtiquetas,

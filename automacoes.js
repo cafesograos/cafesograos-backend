@@ -4,6 +4,7 @@
 
 const { executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
+const { rastrearEtiquetas } = require('./shipping');
 const { SEM_NOME, dentroDoHorarioComercial, nomeDoTelefone, nomeParaMensagem, telefoneParaE164 } = require('./regras');
 const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
 
@@ -70,7 +71,36 @@ async function processarFilaBoasVindasWhatsApp() {
   }
 }
 
-// Roda de hora em hora: 10 dias depois de um pedido aprovado, manda um
+// De hora em hora: pergunta à Melhor Envio quais pedidos já foram entregues e
+// guarda a data. Um por vez, pra um código com problema não travar os outros.
+async function atualizarEntregas() {
+  if (!pool) return;
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, melhorenvio_order_id FROM orders
+       WHERE status = 'approved' AND entregue_em IS NULL AND melhorenvio_order_id IS NOT NULL
+         AND tracking_code IS NOT NULL AND tracking_code <> ''
+         AND created_at > now() - interval '40 days'
+       ORDER BY created_at ASC LIMIT 30`
+    );
+    for (const pedido of rows) {
+      try {
+        const envio = (await rastrearEtiquetas([pedido.melhorenvio_order_id]))?.[pedido.melhorenvio_order_id];
+        if (!envio?.delivered_at) continue;
+        // A Melhor Envio devolve a data em UTC, sem dizer.
+        await pool.query(`UPDATE orders SET entregue_em = $1::timestamp AT TIME ZONE 'UTC' WHERE id = $2`, [envio.delivered_at, pedido.id]);
+        console.log(`Pedido #${pedido.id} consta como entregue pela transportadora.`);
+      } catch (err) {
+        console.error(`Falha ao consultar a entrega do pedido #${pedido.id}:`, err.message);
+      }
+    }
+  } catch (err) {
+    console.error('Erro ao conferir entregas:', err);
+  }
+}
+
+// Roda de hora em hora: 3 dias depois da entrega (ou 10 dias depois da compra,
+// quando a etiqueta não é da Melhor Envio e não dá pra saber a entrega), manda um
 // WhatsApp perguntando o que o cliente achou do café — 1 por rodada, mesmo
 // cuidado contra rajada que o boas-vindas já tem (descarta pedido muito
 // antigo represado em vez de mandar tudo de uma vez quando volta do ar).
@@ -103,7 +133,19 @@ async function processarFilaFeedbackWhatsApp() {
            SELECT 1 FROM whatsapp_consentimento_pedido c
            WHERE c.telefone = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
          ))
-         AND created_at <= now() - interval '10 days'
+         AND (
+           (melhorenvio_order_id IS NOT NULL AND entregue_em <= now() - interval '3 days')
+           OR (melhorenvio_order_id IS NULL AND created_at <= now() - interval '10 days'
+               AND (shipping_origem IS DISTINCT FROM 'retirada' OR COALESCE(tracking_code, '') <> ''))
+         )
+         -- Quem teve problema depois da compra (caso passado pro Alberto ou
+         -- troca) não recebe mensagem automática sobre ela.
+         AND NOT EXISTS (
+           SELECT 1 FROM (SELECT telefone_cliente, created_at FROM whatsapp_escalacoes
+             UNION ALL SELECT telefone_cliente, created_at FROM whatsapp_trocas_devolucoes) caso
+           WHERE caso.created_at >= orders.created_at
+             AND RIGHT(regexp_replace(caso.telefone_cliente, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
+         )
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
@@ -164,6 +206,20 @@ async function processarFilaRecompraWhatsApp() {
          -- 08/12/2026: compra feita pela IA no WhatsApp não passou pelo aviso
          -- de consentimento do site -- não vale como opt-in de Marketing.
          AND canal_venda = 'site'
+         -- Só quem comprou café: caixa vazia, copo e brinde não acabam.
+         AND EXISTS (
+           SELECT 1 FROM jsonb_array_elements(orders.items::jsonb) i
+           WHERE (i->>'unit_price')::numeric > 0
+             AND i->>'title' ~* '(tradicional|especial|drip coffee|combo)' AND i->>'title' !~* 'vazia'
+         )
+         -- Quem teve problema depois da compra (caso passado pro Alberto ou
+         -- troca) não recebe mensagem automática sobre ela.
+         AND NOT EXISTS (
+           SELECT 1 FROM (SELECT telefone_cliente, created_at FROM whatsapp_escalacoes
+             UNION ALL SELECT telefone_cliente, created_at FROM whatsapp_trocas_devolucoes) caso
+           WHERE caso.created_at >= orders.created_at
+             AND RIGHT(regexp_replace(caso.telefone_cliente, '\\D', '', 'g'), 11) = RIGHT(regexp_replace(orders.customer_phone, '\\D', '', 'g'), 11)
+         )
        ORDER BY created_at ASC LIMIT 1`,
       [DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT]
     );
@@ -408,6 +464,13 @@ async function processarFilaCobrancaPagamentoPendente() {
            (COALESCE(o.whatsapp_cobranca_contagem, 0) = 0 AND o.created_at <= now() - interval '1 hour')
            OR (COALESCE(o.whatsapp_cobranca_contagem, 0) = 1 AND o.whatsapp_cobranca_enviado_em <= now() - interval '2 days')
          )
+         -- Respondeu depois do 1º lembrete: já sabe do pedido, não manda o 2º
+         -- (em 24/12/2026 foi cobrada quem já tinha dito "depois compro").
+         AND NOT (COALESCE(o.whatsapp_cobranca_contagem, 0) > 0 AND EXISTS (
+           SELECT 1 FROM whatsapp_mensagens m
+           WHERE m.role = 'user' AND m.created_at > o.whatsapp_cobranca_enviado_em
+             AND RIGHT(m.phone, 11) = RIGHT(regexp_replace(o.customer_phone, '\\D', '', 'g'), 11)
+         ))
          -- Está conversando com a gente agora: não atravessa a conversa, o
          -- lembrete espera ficar 2h sem mensagem do cliente.
          AND NOT EXISTS (
@@ -572,6 +635,13 @@ async function motivoParaNaoRetomarConversa(phone) {
     [digitos]
   );
   if (pedidos.length) return 'fez pedido nas últimas 36h (cobrança/confirmação já cuidam)';
+  const { rows: aCaminho } = await pool.query(
+    `SELECT 1 FROM orders WHERE status = 'approved' AND melhorenvio_order_id IS NOT NULL AND entregue_em IS NULL
+       AND created_at > now() - interval '30 days'
+       AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+    [digitos]
+  );
+  if (aCaminho.length) return 'está esperando um pedido chegar';
   const { rows: ultimaCliente } = await pool.query(
     `SELECT content FROM whatsapp_mensagens WHERE phone = $1 AND role = 'user' ORDER BY created_at DESC LIMIT 1`,
     [phone]
@@ -655,6 +725,7 @@ async function processarFilaRetomarConversaWhatsApp() {
 }
 
 module.exports = {
+  atualizarEntregas,
   processarFilaBoasVindasWhatsApp,
   processarFilaFeedbackWhatsApp,
   processarFilaRecompraWhatsApp,

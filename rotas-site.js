@@ -524,6 +524,13 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       webhookUrl: `${BACKEND_URL}/webhook-infinitepay`
     });
 
+    // Guarda o link pra IA do WhatsApp poder mandar de novo a quem parou no
+    // pagamento (ver consultarPedidoPorTelefone). Falhar aqui não atrapalha a compra.
+    if (pool) {
+      await pool.query('UPDATE orders SET link_pagamento = $1 WHERE preference_id = $2', [initPoint, orderNsu])
+        .catch((err) => console.error('Link de pagamento não ficou guardado no pedido:', err.message));
+    }
+
     res.json({ init_point: initPoint });
   } catch (err) {
     console.error('Erro ao criar link de pagamento:', err);

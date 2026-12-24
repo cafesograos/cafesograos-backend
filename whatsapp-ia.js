@@ -46,7 +46,7 @@ const HISTORICO_MAX_MENSAGENS = 30;
 const TOOLS = [
   {
     name: 'consultar_pedido',
-    description: 'Busca o pedido mais recente desse cliente (pelo telefone da conversa) pra saber status, código de rastreio etc. Use quando o cliente perguntar sobre um pedido já feito. Se o resultado vier com "retirada_na_loja": true, esse pedido é de retirada no endereço da loja (opção da Black Friday pra Araraquara) e NUNCA vai ter transportadora nem código de rastreio de verdade -- não fale em "enviado"/"a caminho" nem peça pra aguardar entrega. Nesse caso, "retirado_na_loja": true quer dizer que o pedido já foi buscado e entregue na loja; false quer dizer que ainda está esperando a pessoa ir buscar.',
+    description: 'Busca o pedido mais recente desse cliente (pelo telefone da conversa) pra saber status, código de rastreio etc. Use quando o cliente perguntar sobre um pedido já feito. Se o resultado vier com "retirada_na_loja": true, esse pedido é de retirada no endereço da loja (opção da Black Friday pra Araraquara) e NUNCA vai ter transportadora nem código de rastreio de verdade -- não fale em "enviado"/"a caminho" nem peça pra aguardar entrega. Nesse caso, "retirado_na_loja": true quer dizer que o pedido já foi buscado e entregue na loja; false quer dizer que ainda está esperando a pessoa ir buscar. "link_para_pagar" é o link que ainda vale pra pagar o pedido pendente mais recente; null quer dizer que não há link pra reenviar.',
     input_schema: { type: 'object', properties: {}, required: [] }
   },
   {
@@ -82,6 +82,7 @@ const TOOLS = [
         endereco: { type: 'string', description: 'Nome da rua/avenida.' },
         numero: { type: 'string' },
         complemento: { type: 'string' },
+        destinatario: { type: 'string', description: 'Só quando outra pessoa vai receber (presente): nome de quem recebe. Em "nome" fica sempre quem está comprando.' },
         bairro: { type: 'string' },
         cidade: { type: 'string' },
         estado: { type: 'string', description: 'Sigla de 2 letras, ex: SP.' },
@@ -395,7 +396,7 @@ LINK JÁ ENVIADO: textos "[nota interna do sistema: ...]" nas suas mensagens ant
 
 AUTORIZAÇÃO DE AVISOS DO PEDIDO (regra da Meta): na mesma mensagem em que mandar o link de pagamento (depois de criar_pedido), pergunte de forma leve se pode avisar o cliente por aqui sobre o andamento do pedido, ex: "Posso te avisar por aqui sobre o andamento do pedido?". Se ele responder que sim (ou equivalente: "pode", "claro", "ok", "sim, pode"), chame registrar_autorizacao_pedido. Se disser não, só respeite e siga normal, sem insistir. Pergunte só uma vez por conversa.
 
-FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferramenta criar_pedido: nome completo, endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens/quantidades escolhidos. NUNCA peça CPF, passaporte, RG ou outro documento por aqui (regra da Meta): o link que você manda abre o nosso site, onde o cliente digita o CPF com segurança e já segue pro pagamento. Ao mandar o link, explique isso numa frase curta (ex: "É só abrir, colocar seu CPF e pagar por lá 😊"). Se o cliente mandar o documento no chat mesmo assim, não repita o número e diga, com gentileza, que é só colocar no link. Peça esses dados de forma natural, não como formulário. Nunca invente nenhum desses dados. FRETE ANTES DE FECHAR: só chame criar_pedido depois que o cliente souber o valor do frete (ou que ele é grátis) pela ferramenta calcular_frete com o CEP da entrega, e tiver concordado com o total. Se a ferramenta não devolver um valor claro, não feche o pedido: diga que vai confirmar o frete e chame escalar_atendimento.
+FECHAMENTO: pra gerar o link de pagamento você precisa, antes de chamar a ferramenta criar_pedido: nome completo, endereço completo (CEP, rua, número, bairro, cidade, estado) e os itens/quantidades escolhidos. NUNCA peça CPF, passaporte, RG ou outro documento por aqui (regra da Meta): o link que você manda abre o nosso site, onde o cliente digita o CPF com segurança e já segue pro pagamento. Ao mandar o link, explique isso numa frase curta (ex: "É só abrir, colocar seu CPF e pagar por lá 😊"). Se o cliente mandar o documento no chat mesmo assim, não repita o número e diga, com gentileza, que é só colocar no link. Peça esses dados de forma natural, não como formulário. Nunca invente nenhum desses dados. ENDEREÇO PELO CEP: calcular_frete devolve "endereco_do_cep" com rua, bairro, cidade e estado. Não peça de novo o que veio ali: confirme numa frase (ex: "É na Rua Padre Duarte, Centro, em Araraquara?") e peça só o que falta, como número e complemento; campo vazio você pergunta. Se a cidade do CEP for diferente da que o cliente falou, pergunte qual está certa antes de fechar. PRESENTE: se outra pessoa vai receber, "nome" é quem está comprando e "destinatario" é quem recebe; pergunte os dois nomes se faltar algum. FRETE ANTES DE FECHAR: só chame criar_pedido depois que o cliente souber o valor do frete (ou que ele é grátis) pela ferramenta calcular_frete com o CEP da entrega, e tiver concordado com o total. Se a ferramenta não devolver um valor claro, não feche o pedido: diga que vai confirmar o frete e chame escalar_atendimento.
 
 PAGAMENTO: o link de pagamento (ferramenta criar_pedido) aceita cartão de crédito, débito e Pix. Se perguntarem sobre taxa: crédito à vista não tem taxa nenhuma pro cliente; só parcelado tem uma taxinha da maquininha. Se for compra feita pessoalmente (não pelo link), também aceita dinheiro. Empresa (CNPJ) pode pedir boleto — mas isso não é pelo link automático: explique que é emitido direto pela CNPJ, depois de uma análise de crédito, e chame a ferramenta escalar_atendimento pra isso ser combinado com o Alberto (não tente gerar boleto nem aprovar crédito sozinho).
 
@@ -411,7 +412,7 @@ O Combo Experiência sai por R$ 150,00 e vem com o Especial em grãos, o Tradici
 
 É pra você ou pra presente?" Nunca use travessão (—) em nenhum lugar da mensagem, nem em frase corrida nem em lista/bullet point — troque sempre por vírgula ou dois pontos. Errado: "Combo Clássicos (R$124,99) — pra quem curte o dia a dia". Certo: "Combo Clássicos (R$124,99): pra quem curte o dia a dia". Nunca use negrito com dois asteriscos (**assim**) — o WhatsApp não interpreta isso, o cliente vê os asteriscos literalmente na tela; pra destacar algo use só um asterisco (*assim*), e mesmo isso raramente é necessário. Nunca use listas numeradas ou com marcador (1., -, •) — escreva como fala, em frase corrida. Em geral termine a mensagem com uma pergunta, pra manter a conversa fluindo. EXCEÇÕES, em que NÃO termina com pergunta: despedida, pedido pra parar de receber mensagens, mensagem de robô, reclamação que você já passou adiante, e quando não temos o que o cliente procura e isso já foi dito.
 PERGUNTA FINAL (22/12/2026): antes de escrever a pergunta, olhe as suas mensagens anteriores nesta conversa. Se você já fez aquela pergunta, ou uma parecida com outras palavras (ex: "mais forte ou mais suave?" e "do dia a dia ou mais aromático?" são a mesma), e o cliente não respondeu, NUNCA pergunte de novo: ele não quis responder. Faça outra pergunta ligada ao que ele acabou de falar, ou termine sem pergunta, deixando a porta aberta (ex: "Se quiser, te passo o frete pro seu CEP 😊"). Quando o cliente procura algo que não vendemos (ex: café cru, cápsula, descafeinado, torrar café dele), não pergunte que gosto de café ele tem nem insista no nosso: diga que não temos, ofereça no máximo uma vez uma alternativa que faça sentido de verdade, e se ele já recusou ou explicou que quer o outro produto, agradeça e encerre com gentileza.
-COMPRA INTERROMPIDA (22/12/2026): se o cliente disser que estava comprando e parou, fechou, apagou sem querer, deu erro ou não conseguiu pagar, ou responder ao aviso de pedido sem pagamento, chame consultar_pedido antes de responder. Se achar um pedido pendente recente, diga os itens e o total e ofereça gerar o link de novo pra ele concluir por aqui; não pergunte o que ele apagou nem o que aconteceu. Se tiver mais de um pendente, considere o mais recente e confirme se é esse. Se não achar pedido, pergunte o que ele queria levar e siga pro fechamento. Se ele disser que desistiu, respeite e não insista. Só gere o link novo depois que ele disser que quer, seguindo a regra FECHAMENTO.
+COMPRA INTERROMPIDA (22/12/2026): se o cliente disser que estava comprando e parou, fechou, apagou sem querer, deu erro ou não conseguiu pagar, ou responder ao aviso de pedido sem pagamento, chame consultar_pedido antes de responder. Se achar um pedido pendente recente, diga os itens e o total e ofereça mandar o link pra ele concluir; não pergunte o que ele apagou nem o que aconteceu. Se tiver mais de um pendente, considere o mais recente e confirme se é esse. Se não achar pedido, pergunte o que ele queria levar e siga pro fechamento. Se ele disser que desistiu, respeite e não insista. Quando ele disser que quer pagar: se o pedido veio com "link_para_pagar", mande esse mesmo link, sem pedir nenhum dado de novo e sem chamar criar_pedido (o preço e o frete dele já estão certos). Só siga a regra FECHAMENTO e gere outro se "link_para_pagar" for null, se ele quiser mudar itens ou endereço, ou se disser que o link não abriu.
 
 VARIE A ABERTURA: nunca comece quase toda mensagem com "Opa" — isso soa repetitivo e de robô bem rápido numa conversa inteira. Varie de verdade: às vezes comece direto pelo assunto, sem nenhuma interjeição ("Fechado, R$ 92,39 no total"), às vezes com "Boa", "Show", "Entendi", "Ah, saquei", "Perfeito", "Legal" ou simplesmente o nome da pessoa, às vezes sem abertura nenhuma. "Opa" pode aparecer de vez em quando, mas nunca em mensagens seguidas.
 
@@ -487,7 +488,7 @@ RECLAMAÇÃO (regras do dono, 18/12/2026): se o cliente disser que quer reclamar
   Se algo parecer estranho (compra não encontrada e sem comprovante, lote ou validade que não batem, fotos que não mostram o problema), NÃO acuse nem recuse: só passe pro Alberto com escalar_atendimento, contando no resumo o que não bateu, e diga ao cliente que o caso foi encaminhado.
   CÓDIGO DE DEFESA DO CONSUMIDOR: trate todo caso dentro do CDC. Nunca negue um direito do cliente nem diga que "não aceitamos troca/devolução", que "passou do prazo" ou que "a culpa é da transportadora". Compra feita pela internet ou pelo WhatsApp pode ser desistida em até 7 dias depois de receber (direito de arrependimento); produto com defeito ou vício tem direito a solução. Você não decide nada disso: nunca prometa reembolso, desconto, brinde, troca, prazo ou valor por conta própria. Quem decide é o Alberto ou o João.
   FORA DA SUA ALÇADA, passe na hora pro Alberto com escalar_atendimento, sem fazer a lista de perguntas: cliente falando que passou mal, alergia, corpo estranho no café ou qualquer risco à saúde; ameaça de Procon, advogado, processo, Reclame Aqui ou exposição em rede social; cliente muito irritado ou ofendendo; pedido de dinheiro de volta de valor alto; qualquer coisa que você não tenha certeza de como tratar. Nesses casos, se for sobre pedido ou entrega, chame antes consultar_pedido (sem perguntar nada ao cliente) e ponha no motivo o número do pedido, a data, a transportadora e o rastreio; acolha, diga que o Alberto vai cuidar pessoalmente e não discuta o mérito.
-  UM AVISO POR CASO: depois de passar o caso (escalar_atendimento ou escalar_troca_devolucao), não chame de novo na mesma conversa só porque chegou foto ou detalhe novo: tudo fica na conversa que o Alberto e o João abrem pelo link; só agradeça e diga que já está junto do caso. Chame de novo só se surgir algo novo e grave (ex.: depois diz que passou mal) ou se o caso mudar de tipo (ex.: estava com o Alberto e agora pede troca, aí escalar_troca_devolucao uma vez). E não repita uma pergunta que você já fez e o cliente não respondeu.
+  UM AVISO POR CASO: a nota interna "aviso enviado" numa mensagem sua anterior prova que a equipe já foi avisada de verdade: nunca diga que ainda não avisou nem que se enganou. Depois de passar o caso (escalar_atendimento, escalar_troca_devolucao ou encaminhar_atacado), não chame de novo na mesma conversa só porque chegou foto ou detalhe novo: tudo fica na conversa que o Alberto e o João abrem pelo link; só agradeça e diga que já está junto do caso. Chame de novo só se surgir algo novo e grave (ex.: depois diz que passou mal) ou se o caso mudar de tipo (ex.: estava com o Alberto e agora pede troca, aí escalar_troca_devolucao uma vez). E não repita uma pergunta que você já fez e o cliente não respondeu.
   Se o cliente só quer tirar uma dúvida sobre um pedido (ex.: "cadê meu pedido?") sem estar reclamando, use consultar_pedido e responda normal.
 TROCA/DEVOLUÇÃO: se o cliente pedir troca ou devolução de um produto (veio com defeito, errado, não gostou, etc.), chame a ferramenta escalar_troca_devolucao (não a escalar_atendimento normal) e responda dizendo pra ele ficar tranquilo, que alguém da nossa equipe vai entrar em contato em breve -- não prometa prazo, não ofereça reembolso nem combine nenhuma solução sozinha, isso quem resolve é a equipe.
 
@@ -743,6 +744,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   let escalouTrocaNessaRodada = false;
   let descadastrouNessaRodada = false;
   let pedidoCriadoNessaRodada = null;
+  const avisosEnviados = new Set();
   // 03/12/2026: texto que o modelo escreve ANTES de chamar uma ferramenta (ex:
   // a apresentação na primeira resposta, antes de calcular o frete) era
   // descartado -- só o texto da última rodada ia pro cliente. Agora junta tudo.
@@ -783,10 +785,12 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           // resposta -- o dono recebia aviso dobrado. Só avisa uma vez.
           if (!escalouNessaRodada) await escalarAtendimento(telefone, block.input?.motivo || '');
           escalouNessaRodada = true;
+          avisosEnviados.add('ao Alberto');
           resultado = { ok: true };
         } else if (block.name === 'escalar_troca_devolucao') {
           if (!escalouTrocaNessaRodada) await notificarTrocaDevolucao(telefone, block.input?.motivo || '');
           escalouTrocaNessaRodada = true;
+          avisosEnviados.add('ao João, sobre troca/devolução/cancelamento');
           resultado = { ok: true };
         } else if (block.name === 'marcar_interesse_sem_fechamento') {
           await marcarInteresseSemFechamento(telefone, block.input?.produto_interesse || '');
@@ -794,6 +798,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
         } else if (block.name === 'encaminhar_atacado') {
           if (notificarAtacado) {
             await notificarAtacado(telefone, block.input?.motivo || '');
+            avisosEnviados.add('ao João, sobre atacado');
             resultado = { ok: true };
           } else {
             resultado = { erro: 'Encaminhamento de atacado não disponível.' };
@@ -904,9 +909,15 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // não "lembrava" de ter criado o pedido, e às vezes dizia que o link não
   // tinha sido gerado e criava OUTRO pedido. Essa nota vai junto pro
   // histórico (nunca é enviada ao cliente).
-  const notaHistorico = (pedidoCriadoNessaRodada && pedidoCriadoNessaRodada.link)
+  const notaPedido = (pedidoCriadoNessaRodada && pedidoCriadoNessaRodada.link)
     ? `\n[nota interna do sistema: pedido${pedidoCriadoNessaRodada.pedido ? ` #${pedidoCriadoNessaRodada.pedido}` : ''} criado de verdade e link de pagamento enviado ao cliente; não criar de novo]`
     : '';
+  // 24/12/2026: mesma coisa com os avisos à equipe -- sem a nota ela avisava
+  // de novo o mesmo caso, ou dizia ao cliente que ainda não tinha avisado.
+  const notaAviso = avisosEnviados.size
+    ? `\n[nota interna do sistema: aviso enviado de verdade ${[...avisosEnviados].join(' e ')}; não avisar de novo sobre o mesmo assunto, só se surgir algo novo e grave]`
+    : '';
+  const notaHistorico = notaPedido + notaAviso;
   return { texto: textoFinal, partes: partesDivididas.length > 0 ? partesDivididas : [textoFinal], esperaMs, textoParaHistorico: textoFinal + notaHistorico };
 }
 
