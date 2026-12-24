@@ -10,6 +10,7 @@ const { responderDono, responderMensagem, salvarMensagem, salvarRespostaAssisten
 const { blackFridayInfoParaPrompt, enviarImagemPromocionalViaAtendimento, enviarLaudoViaAtendimento } = require('./regras');
 const { OWNER_WHATSAPP_NUMBER, clienteDentroDaJanela24h, escalarAtendimento, notificarAtacadoJoao, notificarTrocaDevolucao, pareceMensagemDeRobo, registrarAutorizacaoPedidoWhatsApp, registrarDescadastroWhatsApp } = require('./whatsapp-envio');
 const { buscarClienteConhecido, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, contatosProativosHoje, criarPedidoViaAtendimento, marcarInteresseSemFechamento, resumoAtendimentosHoje, vendasWhatsappHoje } = require('./atendimento');
+const { ehTelefoneDoRelatorio, tratarRespostaDoRelatorio } = require('./relatorio-semanal');
 
 const ultimoAvisoFalhaIA = new Map();
 definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
@@ -117,6 +118,12 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
     } catch (err) {
       console.error('[whatsapp-ia] falha ao tratar mensagem do dono:', err.message);
     }
+    return;
+  }
+
+  // Pessoa da equipe que manda o relatório semanal: não é cliente, vai pro dono.
+  if (await ehTelefoneDoRelatorio(telefone)) {
+    await tratarRespostaDoRelatorio(telefone, texto, imagens);
     return;
   }
 

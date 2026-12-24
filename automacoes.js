@@ -623,6 +623,7 @@ const PADRAO_DESPEDIDA = /^(ok+|okay|blz|beleza|show|top|perfeito|combinado|cert
 async function motivoParaNaoRetomarConversa(phone) {
   if (await estaDescadastradoWhatsApp(phone)) return 'pediu pra sair';
   const digitos = String(phone || '').replace(/\D/g, '').slice(-11);
+  if (digitos === (await buscarMensagemConfig('relatorio_semanal_telefone')).slice(-11)) return 'é da equipe (relatório semanal)';
   const { rows: escal } = await pool.query(
     `SELECT 1 FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days'
        AND RIGHT(regexp_replace(telefone_cliente, '\\D', '', 'g'), 11) = $1 LIMIT 1`,

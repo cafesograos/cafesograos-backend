@@ -8,6 +8,7 @@ const { BLACK_FRIDAY, FRETE_GRATIS, SEM_NOME, TEMPLATES_SEM_NOME, blackFridayAti
 const { destinoSeguro } = require('./html');
 const { liberarCupomDePendentesAbandonados, processarFilaSistemaVendas, reconciliarPedidosPendentes } = require('./pedidos');
 const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, atualizarEntregas, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
+const { processarRelatorioSemanal } = require('./relatorio-semanal');
 
 // Módulos que só registram rotas/tarefas ao carregar (ordem importa: é a
 // mesma ordem em que as rotas estavam no arquivo único).
@@ -74,6 +75,7 @@ if (require.main === module) initDb().catch((err) => {
     setInterval(processarFilaRecompraWhatsApp, 60 * 60 * 1000);
     setInterval(processarFilaReengajamentoWhatsApp, 60 * 60 * 1000);
     setInterval(processarCampanhaLembreteBrinde, 5 * 60 * 1000);
+    setInterval(() => processarRelatorioSemanal(), 10 * 60 * 1000);
     setInterval(processarFilaSistemaVendas, 10 * 60 * 1000);
     setInterval(processarFilaFollowUpInteresse, 60 * 60 * 1000);
     setInterval(processarFilaCobrancaPagamentoPendente, 60 * 60 * 1000);

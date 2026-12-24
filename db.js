@@ -529,7 +529,11 @@ async function initDb() {
       ('destaque_reengajamento', 'acabamos de chegar de Minas, uma torra bem gostosa'),
       ('reengajamento_pausado', 'true'),
       ('retomar_conversa_pausado', 'true'),
-      ('recompra_pausado', 'true')
+      ('recompra_pausado', 'true'),
+      ('relatorio_semanal_pausado', 'false'),
+      ('relatorio_semanal_telefone', ''),
+      ('relatorio_semanal_nome', ''),
+      ('relatorio_semanal_ultimo_dia', '2026-12-16')
     ON CONFLICT (chave) DO NOTHING`
   );
   // Migração pontual (02/12/2026): as duas mensagens acima que se

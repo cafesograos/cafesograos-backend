@@ -276,6 +276,9 @@ const WHATSAPP_TEMPLATES = {
   // 23/12/2026: cita o número do pedido, como a Meta exige pra categoria
   // Utilidade. Usado assim que ela aprovar; até lá, seguem os dois de cima.
   pagamento_numero: 'pagamento_pedido_numero_v1',
+  // Relatório semanal da equipe (ver relatorio-semanal.js).
+  relatorio_semanal: 'relatorio_semanal_equipe_v1',
+  relatorio_resposta: 'relatorio_semanal_resposta_v1',
   // Pedido postado, com código de rastreio (ver avisarEnvioWhatsApp).
   pedido_enviado: 'pedido_enviado_rastreio_v1',
   // Retomar conversa esfriada (ver processarFilaRetomarConversaWhatsApp) —

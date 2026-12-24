@@ -23,7 +23,7 @@ app.get('/admin/whatsapp', requireAdmin, asyncHandler(async (req, res) => {
   const status = getStatusWhatsApp();
   const [
     msgBoasVindas, msgConfirmacao, msgFeedback, msgRecompra, msgReengajamento, destaqueReengajamento,
-    reengajamentoPausado, retomarConversaPausado, recompraPausado
+    reengajamentoPausado, retomarConversaPausado, recompraPausado, relatorioPausado, relatorioTelefone, relatorioNome
   ] = await Promise.all([
     buscarMensagemConfig('boas_vindas'),
     buscarMensagemConfig('confirmacao_compra'),
@@ -33,7 +33,10 @@ app.get('/admin/whatsapp', requireAdmin, asyncHandler(async (req, res) => {
     buscarMensagemConfig('destaque_reengajamento'),
     fluxoPausado('reengajamento_pausado'),
     fluxoPausado('retomar_conversa_pausado'),
-    fluxoPausado('recompra_pausado')
+    fluxoPausado('recompra_pausado'),
+    fluxoPausado('relatorio_semanal_pausado'),
+    buscarMensagemConfig('relatorio_semanal_telefone'),
+    buscarMensagemConfig('relatorio_semanal_nome')
   ]);
 
   const statusLabel = status === 'conectado' ? '🟢 Conectado' : '🔴 Não configurado';
@@ -84,6 +87,12 @@ app.get('/admin/whatsapp', requireAdmin, asyncHandler(async (req, res) => {
       'recompra',
       recompraPausado
     )}
+    ${relatorioTelefone ? cardFluxoPausavel(
+      'Relatório semanal da equipe',
+      `Toda segunda às 9h, pergunta para ${escapeHtml(relatorioNome)} (final ${escapeHtml(relatorioTelefone.slice(-4))}) como foi a semana no WhatsApp dos anúncios. A resposta chega no seu WhatsApp.`,
+      'relatorio-semanal',
+      relatorioPausado
+    ) : ''}
 
     <h2 style="margin-top:28px;">Testar a IA</h2>
     <p class="pedido-detalhe" style="margin-bottom:14px;">Converse direto com a IA aqui, sem passar pelo WhatsApp de verdade e sem nenhum risco pra cliente real — nenhum pedido é criado e nenhuma escalação é enviada de verdade nessa conversa de teste.</p>
@@ -170,7 +179,8 @@ app.post('/admin/whatsapp/destaque', requireAdmin, express.urlencoded({ extended
 const FLUXOS_PAUSAVEIS = {
   'reengajamento': { chave: 'reengajamento_pausado', nomeAcao: 'reengajamento_toggle' },
   'retomar-conversa': { chave: 'retomar_conversa_pausado', nomeAcao: 'retomar_conversa_toggle' },
-  'recompra': { chave: 'recompra_pausado', nomeAcao: 'recompra_toggle' }
+  'recompra': { chave: 'recompra_pausado', nomeAcao: 'recompra_toggle' },
+  'relatorio-semanal': { chave: 'relatorio_semanal_pausado', nomeAcao: 'relatorio_semanal_toggle' }
 };
 
 app.post('/admin/whatsapp/toggle/:fluxo', requireAdmin, asyncHandler(async (req, res) => {
