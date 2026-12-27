@@ -558,6 +558,7 @@ async function processarFilaFollowUpInteresse() {
     const { rows } = await pool.query(
       `SELECT id, phone, produto_interesse FROM whatsapp_followups
        WHERE enviado_em IS NULL AND criado_em <= now() - interval '2 days'
+         AND (voltar_em IS NULL OR voltar_em <= now())
        ORDER BY criado_em ASC LIMIT 1`
     );
     for (const followup of rows) {
@@ -585,7 +586,7 @@ async function processarFilaFollowUpInteresse() {
           const nomeFormatado = await nomeDoTelefone(telefone);
           await enviarTemplateWhatsApp(telefone, WHATSAPP_TEMPLATES.followup_interesse, {
             nome_cliente: nomeFormatado,
-            produto_interesse: followup.produto_interesse || 'o café que vocês conversaram'
+            produto_interesse: followup.produto_interesse || 'o café'
           });
           console.log(`WhatsApp de follow-up de interesse enviado pro telefone ${telefone}.`);
         }

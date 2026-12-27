@@ -686,6 +686,8 @@ app.post('/api/finalizar/consultar', formularioLimiter, asyncHandler(async (req,
   res.json({
     pedido: pedido.id,
     pago: pedido.status === 'approved',
+    // Primeira compra: com o e-mail, o cupom de 5% sai sozinho na aprovação.
+    cupom: !!pedido.free_gift && !pedido.customer_email,
     nome: nomeParaMensagem(pedido.customer_name) === SEM_NOME ? '' : nomeParaMensagem(pedido.customer_name),
     itens: (pedido.items || []).map((i) => ({ nome: i.title, quantidade: i.quantity, preco: Number(i.unit_price) })),
     frete: Number(pedido.shipping_cost) || 0,
@@ -701,7 +703,12 @@ app.post('/api/finalizar/documento', formularioLimiter, asyncHandler(async (req,
   if (typeof req.body?.documento !== 'string' || !documentoValido(req.body.documento)) {
     return res.status(400).json({ error: 'Digite um CPF válido.' });
   }
-  await pool.query(`UPDATE orders SET customer_cpf = $1 WHERE id = $2 AND status <> 'approved'`, [documentoNormalizado(req.body.documento), pedido.id]);
+  // E-mail é opcional: serve pro cupom de 5% da primeira compra e a confirmação.
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+  if (email && (email.length > 120 || !/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/.test(email))) {
+    return res.status(400).json({ error: 'Confira o e-mail, ou deixe em branco.', campo: 'email' });
+  }
+  await pool.query(`UPDATE orders SET customer_cpf = $1, customer_email = COALESCE($3, customer_email) WHERE id = $2 AND status <> 'approved'`, [documentoNormalizado(req.body.documento), pedido.id, email || null]);
   res.json({ link: pedido.link_pagamento });
 }));
 

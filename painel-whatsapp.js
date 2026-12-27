@@ -312,8 +312,8 @@ app.post('/admin/whatsapp/testar-ia', requireAdmin, express.urlencoded({ extende
         notificarTrocaDevolucao: async (_telefoneCliente, motivo) => {
           motivoTrocaDevolucao = motivo || 'não especificado';
         },
-        marcarInteresseSemFechamento: async (_telefone, produtoInteresse) => {
-          produtoInteresseMarcado = produtoInteresse || 'não especificado';
+        marcarInteresseSemFechamento: async (_telefone, produtoInteresse, voltarEm) => {
+          produtoInteresseMarcado = (produtoInteresse || 'não especificado') + (voltarEm ? `, só a partir de ${voltarEm}` : '');
         },
         // Simulação nunca grava descadastro de verdade nem avisa o João.
         registrarDescadastro: async () => {},

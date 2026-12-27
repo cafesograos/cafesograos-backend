@@ -137,6 +137,12 @@ function conferirCepComCidade(local, cidade, estado) {
   }
 }
 
+// Faixa de frete grátis distante só desanima quem quer um pacote (26/12/2026):
+// a IA só recebe o número quando falta até 1,5x o valor do frete.
+function faixaGratisPerto(limite, subtotal, frete) {
+  return limite - subtotal <= frete * 1.5 ? { gratisAPartirDe: limite } : {};
+}
+
 async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // Falha explícita, igual criarPedidoViaAtendimento — sem isso,
   // brindeQuantidadeViaAtendimento sozinha trataria o pool ausente como "0
@@ -176,7 +182,7 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // considera o produto existir no catálogo) — repassado pra IA poder
   // confirmar o benefício puxando do resultado da ferramenta em vez de só
   // recitar de memória o texto do prompt.
-  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, gratisAPartirDe: limiteFreteGratisParaCep(cep), copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem,
+  return { valor: freteGratis ? 0 : freteCalculado.valor, gratis: freteGratis, ...faixaGratisPerto(limiteFreteGratisParaCep(cep), subtotalCatalogo, freteCalculado.valor), copo: !!copoBlackProduto, prazoDias: freteCalculado.prazoDias, origem: freteCalculado.origem,
     endereco_do_cep: local ? { rua: local.rua, bairro: local.bairro, cidade: local.cidade, estado: local.estado } : null };
 }
 
@@ -290,7 +296,7 @@ const PADRAO_FINALIZAR_TOKEN = /^[\w-]{24}$/;
 async function pedidoParaFinalizar(token) {
   if (!pool || !PADRAO_FINALIZAR_TOKEN.test(String(token || ''))) return null;
   const { rows } = await pool.query(
-    `SELECT id, status, customer_name, customer_cpf, items, shipping_cost, total, link_pagamento FROM orders
+    `SELECT id, status, customer_name, customer_email, customer_cpf, free_gift, items, shipping_cost, total, link_pagamento FROM orders
      WHERE finalizar_token = $1 AND created_at > now() - interval '15 days'`,
     [token]
   );
@@ -354,9 +360,34 @@ async function consultarPedidoPorTelefone(telefone) {
 // fechar pedido — ver processarFilaFollowUpInteresse pra quando isso vira
 // mensagem de verdade pro cliente (alguns dias depois, perguntando se
 // decidiu). Não manda nada na hora, só guarda a fila.
-async function marcarInteresseSemFechamento(telefoneCliente, produtoInteresse) {
+// O cliente lê esse texto na mensagem automática. Em 26/12/2026 saiu "(retomar
+// em janeiro)", anotação da IA: agora só passa nome de produto do catálogo.
+function produtoParaMensagem(texto) {
+  const palavras = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const ditas = palavras(texto);
+  const ok = ditas.length > 0 && PRODUCTS.some((p) => { const nome = palavras(p.nome); return ditas.every((d) => nome.includes(d)); });
+  return ok ? String(texto).trim() : null;
+}
+
+// Data em que o cliente disse que volta. undefined = longe demais, não chama;
+// data que não dá pra entender ou já passou vira 30 dias, nunca "daqui a 2 dias".
+function dataDeRetorno(voltarEm, agora = new Date()) {
+  if (!voltarEm) return null;
+  const dia = 24 * 60 * 60 * 1000;
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(voltarEm) ? new Date(`${voltarEm}T08:00:00-03:00`) : null;
+  if (!data || Number.isNaN(data.getTime()) || data <= agora) return new Date(agora.getTime() + 30 * dia);
+  return data.getTime() - agora.getTime() > 120 * dia ? undefined : data;
+}
+
+async function marcarInteresseSemFechamento(telefoneCliente, produtoInteresse, voltarEm) {
   if (!pool) return;
   try {
+    produtoInteresse = produtoParaMensagem(produtoInteresse);
+    const retorno = dataDeRetorno(voltarEm);
+    if (retorno === undefined) {
+      await pool.query('DELETE FROM whatsapp_followups WHERE phone = $1 AND enviado_em IS NULL', [telefoneCliente]);
+      return;
+    }
     // Se já existe um follow-up pendente pra esse telefone (ainda não
     // enviado), só atualiza o produto de interesse em vez de criar outra
     // linha — sem essa checagem, um cliente que conversa e se despede várias
@@ -371,13 +402,13 @@ async function marcarInteresseSemFechamento(telefoneCliente, produtoInteresse) {
       // chamada de fato trouxe um — sem isso, uma despedida sem produto
       // específico apagaria o interesse real já registrado antes.
       await pool.query(
-        `UPDATE whatsapp_followups SET produto_interesse = COALESCE($1, produto_interesse), criado_em = now() WHERE id = $2`,
-        [produtoInteresse || null, rows[0].id]
+        `UPDATE whatsapp_followups SET produto_interesse = COALESCE($1, produto_interesse), criado_em = now(), voltar_em = $3 WHERE id = $2`,
+        [produtoInteresse || null, rows[0].id, retorno]
       );
     } else {
       await pool.query(
-        `INSERT INTO whatsapp_followups (phone, produto_interesse) VALUES ($1, $2)`,
-        [telefoneCliente, produtoInteresse || null]
+        `INSERT INTO whatsapp_followups (phone, produto_interesse, voltar_em) VALUES ($1, $2, $3)`,
+        [telefoneCliente, produtoInteresse || null, retorno]
       );
     }
   } catch (err) {
@@ -490,6 +521,9 @@ module.exports = {
   conferirCepComCidade,
   linkParaPagar,
   marcarInteresseSemFechamento,
+  produtoParaMensagem,
+  dataDeRetorno,
+  faixaGratisPerto,
   buscarClienteConhecido,
   vendasWhatsappHoje,
   resumoAtendimentosHoje,

@@ -342,6 +342,7 @@ async function initDb() {
       enviado_em TIMESTAMPTZ
     );
   `);
+  await pool.query('ALTER TABLE whatsapp_followups ADD COLUMN IF NOT EXISTS voltar_em TIMESTAMPTZ');
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_followups_pendente ON whatsapp_followups (phone, enviado_em);`);
 
   // Sessão do WhatsApp (Baileys) guardada no banco em vez de em arquivo —

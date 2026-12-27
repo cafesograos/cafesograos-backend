@@ -164,3 +164,14 @@ test('quantidade grande não é cortada', () => {
   assert.equal(atend.validarItensViaAtendimento([{ produtoId: PRODUCTS[0].id, quantity: 40 }])[0].quantity, 40);
   assert.throws(() => atend.validarItensViaAtendimento([{ produtoId: PRODUCTS[0].id, quantity: 5000 }]), /confirme a quantidade/);
 });
+
+test('retorno de interesse espera a data do cliente e não leva anotação', { skip: pular }, async () => {
+  await pool.query('DELETE FROM whatsapp_followups');
+  await pedido({ status: 'pending', dias: 5 });
+  await atend.marcarInteresseSemFechamento('55' + FONE, 'Cafés do pedido (retomar em janeiro)', new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10));
+  await pool.query("UPDATE whatsapp_followups SET criado_em = now() - interval '3 days'");
+  assert.equal((await pool.query('SELECT produto_interesse FROM whatsapp_followups')).rows[0].produto_interesse, null);
+  assert.equal(await rodar('processarFilaFollowUpInteresse'), 0, 'antes da data');
+  await pool.query("UPDATE whatsapp_followups SET voltar_em = now() - interval '1 hour'");
+  assert.equal(await rodar('processarFilaFollowUpInteresse'), 1, 'depois da data');
+});
