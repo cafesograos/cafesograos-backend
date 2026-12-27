@@ -146,6 +146,14 @@ test('mensagem sem telefone e sem BSUID é ignorada sem quebrar', () => {
   oficial.processarWebhookRecebido({ entry: [{ changes: [{ value: { messages: [{ id: 'wamid.x', type: 'text', text: { body: 'oi' } }] } }] }] });
 });
 
+test('aviso pro João só sai com um telefone pra ele chamar', () => {
+  const { faltaTelefoneProJoao } = require('../whatsapp-ia');
+  const bsuid = novoBsuid();
+  for (const m of ['quer trocar', '', undefined, 'pedido 812, CEP 13010000']) assert.equal(faltaTelefoneProJoao(bsuid, m), true, String(m));
+  for (const m of ['trocar, fone (16) 99999-8888', 'fone 16999998888', 'fone 16 3333-4444']) assert.equal(faltaTelefoneProJoao(bsuid, m), false, m);
+  assert.equal(faltaTelefoneProJoao('5516999998888', 'quer trocar'), false, 'quem mostra o telefone não muda');
+});
+
 // ---- Com banco de verdade ----
 const ITENS = [{ produtoId: PRODUCTS.find((p) => p.preco > 20).id, quantity: 1 }];
 const COMPRA = { nome: 'Joana Lima', cep: '01001-000', endereco: 'Rua A', numero: '1', bairro: 'Centro', cidade: 'São Paulo', estado: 'SP', itens: ITENS };

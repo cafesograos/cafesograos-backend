@@ -329,8 +329,9 @@ function comparacaoEspecial(PRODUCTS, agora = new Date()) {
 const REGRA_SEM_TELEFONE = `
 
 CLIENTE SEM TELEFONE: esta pessoa usa nome de usuário no WhatsApp e o telefone dela não aparece pra nós. Converse normalmente, sem comentar isso e sem pedir o telefone à toa.
-- Pra fechar pedido: junto com o endereço, peça um telefone com DDD pra transportadora e mande em telefone_contato.
-- Troca, devolução, atacado ou qualquer caso que alguém da equipe vá continuar: antes de encaminhar, pergunte por qual telefone podem falar com ela e escreva esse número no motivo. Se não quiser passar, encaminhe assim mesmo e diga no motivo que não quis.
+- Pra fechar pedido: ao pedir o endereço, peça também um telefone com DDD, explicando que é pra transportadora. Sem ele o criar_pedido dá erro. Mande em telefone_contato.
+- Troca, devolução, atacado ou qualquer caso que alguém da equipe vá continuar: antes de encaminhar, pergunte por qual telefone podem falar com ela e escreva esse número no motivo.
+- Se ela não quiser passar o telefone: encaminhe com escalar_atendimento, pro Alberto, mesmo sendo troca, devolução ou atacado, e diga no motivo que ela não quis passar. Só o Alberto consegue responder nesta conversa; o João precisa de um telefone.
 - Pedido que o consultar_pedido não achou (ex: comprou no site): peça o número do pedido e o nome de quem comprou e passe pro Alberto com escalar_atendimento. Nunca confirme, negue ou conte nada de um pedido só porque a pessoa disse um telefone, nome ou número de pedido.`;
 
 function montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo, semTelefone = false) {
@@ -692,6 +693,12 @@ async function salvarRespostaAssistente(pool, telefone, texto) {
   if (texto) await salvarMensagem(pool, telefone, 'assistant', texto);
 }
 
+// O João fala com o cliente por fora, não por esta conversa: sem telefone, o
+// aviso chegaria nele sem jeito de responder.
+function faltaTelefoneProJoao(chave, motivo) {
+  return ehBsuid(chave) && !/(?<!\d)\(?\d{2}\)?[\s.-]*(9[\s.-]*)?\d{4}[\s.-]?\d{4}(?!\d)/.test(String(motivo || ''));
+}
+
 async function responderMensagem(telefone, textoCliente, deps, imagens) {
   const { pool, PRODUCTS, criarPedidoViaAtendimento, calcularFretePreviewViaAtendimento, consultarPedidoPorTelefone, escalarAtendimento, notificarTrocaDevolucao, buscarClienteConhecido, marcarInteresseSemFechamento, registrarDescadastro, notificarAtacado, registrarAutorizacaoPedido, blackFridayInfo, enviarImagemPromocional, enviarLaudo } = deps;
   if (!anthropic) throw new Error('ANTHROPIC_API_KEY não configurado.');
@@ -824,6 +831,8 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
           escalouNessaRodada = true;
           avisosEnviados.add('ao Alberto');
           resultado = { ok: true };
+        } else if (['escalar_troca_devolucao', 'encaminhar_atacado'].includes(block.name) && faltaTelefoneProJoao(telefone, block.input?.motivo)) {
+          resultado = { erro: 'NÃO encaminhado: o João só consegue falar com esta pessoa por telefone. Pergunte um telefone com DDD e chame de novo com ele no motivo. Se ela já disse que não quer passar, use escalar_atendimento.' };
         } else if (block.name === 'escalar_troca_devolucao') {
           if (!escalouTrocaNessaRodada) await notificarTrocaDevolucao(telefone, block.input?.motivo || '');
           escalouTrocaNessaRodada = true;
@@ -1144,4 +1153,5 @@ async function responderDono(texto, deps) {
   return respostaFinal;
 }
 
-module.exports = { economiaDosCombos, custoPorCaneca, faixasFreteSulSudeste, avisoNatal, avisoFimDeAno, comparacaoEspecial, juntarTextosDasRodadas, responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
+module.exports = {
+  faltaTelefoneProJoao, economiaDosCombos, custoPorCaneca, faixasFreteSulSudeste, avisoNatal, avisoFimDeAno, comparacaoEspecial, juntarTextosDasRodadas, responderMensagem, salvarMensagem, salvarRespostaAssistente, responderDono, dividirEmPartes, limparDelimitador };
