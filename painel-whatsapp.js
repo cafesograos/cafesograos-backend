@@ -352,6 +352,9 @@ app.post('/admin/whatsapp/testar-ia/limpar', requireAdmin, asyncHandler(async (r
 const NOMES_TEMPLATES = {
   [WHATSAPP_TEMPLATES.boas_vindas]: 'Boas-vindas (antiga)',
   [WHATSAPP_TEMPLATES.boas_vindas_nova]: 'Boas-vindas',
+  [WHATSAPP_TEMPLATES.boas_vindas_pergunta]: 'Boas-vindas (com pergunta)',
+  [WHATSAPP_TEMPLATES.pagamento_numero]: 'Lembrete de pagamento',
+  [WHATSAPP_TEMPLATES.pagamento_numero_2]: 'Lembrete de pagamento (2º)',
   [WHATSAPP_TEMPLATES.lembrete_brinde]: 'Lembrete do brinde',
   [WHATSAPP_TEMPLATES.confirmacao_compra]: 'Pedido confirmado',
   [WHATSAPP_TEMPLATES.pedido_enviado]: 'Pedido enviado (rastreio)',

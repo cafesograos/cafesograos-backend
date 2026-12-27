@@ -251,6 +251,8 @@ const WHATSAPP_TEMPLATES = {
   // 09/12/2026, pedido do dono: boas-vindas mais humana, assinada por ele e
   // lembrando os 2 Drip Coffee; usada assim que a Meta aprovar (ver fila).
   boas_vindas_nova: 'boas_vindas_alberto_v3',
+  // 26/12/2026: termina com pergunta fácil (a v3 teve 1 resposta em 68 envios).
+  boas_vindas_pergunta: 'boas_vindas_alberto_v4',
   // Lembrete único dos 2 Drip Coffee pra quem recebeu as boas-vindas e não
   // respondeu (ver processarCampanhaLembreteBrinde).
   lembrete_brinde: 'lembrete_brinde_alberto_v1',
@@ -276,6 +278,8 @@ const WHATSAPP_TEMPLATES = {
   // 23/12/2026: cita o número do pedido, como a Meta exige pra categoria
   // Utilidade. Usado assim que ela aprovar; até lá, seguem os dois de cima.
   pagamento_numero: 'pagamento_pedido_numero_v1',
+  // 26/12/2026: 2º lembrete com texto próprio (antes repetia o 1º).
+  pagamento_numero_2: 'pagamento_pedido_numero_2_v1',
   // Relatório semanal da equipe (ver relatorio-semanal.js).
   relatorio_semanal: 'relatorio_semanal_equipe_v1',
   relatorio_resposta: 'relatorio_semanal_resposta_v1',

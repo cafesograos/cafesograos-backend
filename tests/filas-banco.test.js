@@ -10,7 +10,7 @@ if (pular && process.env.CI) throw new Error('no GitHub os testes de banco preci
 
 const FONE = '11900000001';
 const CAFE = [{ title: 'Café Tradicional 500g', quantity: 1, unit_price: 32 }];
-let pool, auto, atend, enviados = [], envios = {};
+let pool, auto, atend, enviados = [], envios = {}, aprovados = [];
 
 before(async () => {
   if (pular) return;
@@ -21,7 +21,7 @@ before(async () => {
   require('../regras').dentroDoHorarioComercial = () => true;
   const oficial = require('../whatsapp-oficial');
   oficial.getStatusConexao = () => 'conectado';
-  oficial.templateAprovadoWhatsApp = async () => false;
+  oficial.templateAprovadoWhatsApp = async (modelo) => aprovados.includes(modelo);
   const envio = require('../whatsapp-envio');
   envio.automacoesWhatsAppPausadas = () => false;
   envio.fluxoPausado = async () => false;
@@ -37,7 +37,7 @@ before(async () => {
 after(async () => { if (!pular) await pool.end(); });
 beforeEach(async () => {
   if (pular) return;
-  enviados = []; envios = {};
+  enviados = []; envios = {}; aprovados = [];
   for (const t of ['orders', 'whatsapp_mensagens', 'whatsapp_escalacoes', 'whatsapp_trocas_devolucoes', 'whatsapp_opt_out']) await pool.query(`DELETE FROM ${t}`);
 });
 
@@ -174,4 +174,21 @@ test('retorno de interesse espera a data do cliente e não leva anotação', { s
   assert.equal(await rodar('processarFilaFollowUpInteresse'), 0, 'antes da data');
   await pool.query("UPDATE whatsapp_followups SET voltar_em = now() - interval '1 hour'");
   assert.equal(await rodar('processarFilaFollowUpInteresse'), 1, 'depois da data');
+});
+
+test('2º lembrete de pagamento usa o texto próprio quando a Meta aprovar', { skip: pular }, async () => {
+  const segundo = { status: 'pending', dias: 4, whatsapp_cobranca_contagem: 1, whatsapp_cobranca_enviado_em: haDias(3) };
+  aprovados = ['pagamento_pedido_numero_v1'];
+  await pedido(segundo);
+  await rodar('processarFilaCobrancaPagamentoPendente');
+  assert.deepEqual(enviados, ['pagamento_pedido_numero_v1']);
+  await pool.query('DELETE FROM orders');
+  aprovados.push('pagamento_pedido_numero_2_v1');
+  await pedido(segundo);
+  await rodar('processarFilaCobrancaPagamentoPendente');
+  assert.deepEqual(enviados, ['pagamento_pedido_numero_2_v1']);
+  await pool.query('DELETE FROM orders');
+  await pedido({ status: 'pending', dias: 1 });
+  await rodar('processarFilaCobrancaPagamentoPendente');
+  assert.deepEqual(enviados, ['pagamento_pedido_numero_v1'], 'o 1º segue com o texto de antes');
 });

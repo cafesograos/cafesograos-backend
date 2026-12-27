@@ -48,7 +48,8 @@ async function processarFilaBoasVindasWhatsApp() {
         const nomeFormatado = String(lead.name || '').trim();
         try {
           // 09/12/2026: boas-vindas nova, no tom do dono, assim que a Meta aprovar.
-          const templateBoasVindas = await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_nova)
+          const templateBoasVindas = await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_pergunta) ? WHATSAPP_TEMPLATES.boas_vindas_pergunta
+            : await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.boas_vindas_nova)
             ? WHATSAPP_TEMPLATES.boas_vindas_nova : WHATSAPP_TEMPLATES.boas_vindas;
           await enviarTemplateWhatsApp(telefone, templateBoasVindas, { nome_cliente: nomeFormatado });
           console.log(`WhatsApp de boas-vindas enviado pro lead #${lead.id}.`);
@@ -523,7 +524,8 @@ async function processarFilaCobrancaPagamentoPendente() {
         const primeiroNome = String(pedido.customer_name || '').trim();
         try {
           const comNumero = nomeParaMensagem(primeiroNome) !== SEM_NOME && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.pagamento_numero);
-          const modelo = comNumero ? WHATSAPP_TEMPLATES.pagamento_numero : pedido.contagem === 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_pagamento)
+          const segundo = comNumero && pedido.contagem > 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.pagamento_numero_2);
+          const modelo = segundo ? WHATSAPP_TEMPLATES.pagamento_numero_2 : comNumero ? WHATSAPP_TEMPLATES.pagamento_numero : pedido.contagem === 0 && await templateAprovadoWhatsApp(WHATSAPP_TEMPLATES.lembrete_pagamento)
             ? WHATSAPP_TEMPLATES.lembrete_pagamento : WHATSAPP_TEMPLATES.cobranca_pendente;
           await enviarTemplateWhatsApp(telefone, modelo, { nome_cliente: primeiroNome, ...(comNumero ? { numero_pedido: pedido.id } : {}) });
           console.log(`WhatsApp de cobrança de pagamento pendente enviado pro pedido #${pedido.id}.`);

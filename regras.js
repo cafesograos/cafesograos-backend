@@ -409,6 +409,7 @@ function nomeParaMensagem(nome) {
 // Conjunto". Enquanto a Meta não aprovar a cópia, a mensagem não sai.
 const TEMPLATES_SEM_NOME = {
   boas_vindas_alberto_v3: 'boas_vindas_alberto_sem_nome_v1',
+  boas_vindas_alberto_v4: 'boas_vindas_alberto_sem_nome_v1',
   lembrete_brinde_alberto_v1: 'lembrete_brinde_sem_nome_v1',
   confirmacao_pedido_v2: 'confirmacao_pedido_sem_nome_v1',
   feedback_pedido_cafe_v2: 'feedback_pedido_sem_nome_v1',
