@@ -139,7 +139,10 @@ test('nome nas mensagens: só primeiro nome de gente, senão "Oi, tudo bem?"', (
 });
 
 test('todo modelo com nome tem a cópia sem nome', () => {
-  const copias = Object.values(s.TEMPLATES_SEM_NOME);
+  // A boas-vindas v4 usa de propósito a cópia já aprovada da v3.
+  const { boas_vindas_alberto_v4: copiaV4, ...outros } = s.TEMPLATES_SEM_NOME;
+  assert.equal(copiaV4, outros.boas_vindas_alberto_v3);
+  const copias = Object.values(outros);
   assert.ok(copias.length >= 10);
   assert.equal(new Set(copias).size, copias.length);
   for (const c of copias) assert.match(c, /_sem_nome_v\d+$/);
