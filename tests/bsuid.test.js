@@ -152,13 +152,14 @@ const COMPRA = { nome: 'Joana Lima', cep: '01001-000', endereco: 'Rua A', numero
 const um = async (sql, valores) => (await pool.query(sql, valores)).rows[0];
 
 test('banco: a mensagem fica guardada e é retomada se o servidor reiniciar', { skip: pular }, async (t) => {
+  // Antes de iniciar: senão o teste espera de verdade os 3 min da retomada.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   await oficial.iniciarWhatsApp(pool);
   const bsuid = novoBsuid(), id = `wamid.perdida${n}`;
   await pool.query(`INSERT INTO whatsapp_entrada (msg_id, telefone, corpo, recebida_em) VALUES ($1, $2, $3, now() - interval '10 minutes')`,
     [id, bsuid, JSON.stringify({ from: bsuid, from_user_id: bsuid, id, type: 'text', text: { body: 'tem café?' } })]);
   const recebidas = [];
   oficial.definirHandlerMensagem(async (chave, texto) => { recebidas.push([chave, texto]); });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   await oficial.retomarMensagensPerdidas();
   t.mock.timers.tick(121000);
   await filas(bsuid);
