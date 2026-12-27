@@ -8,6 +8,7 @@
 const Sentry = require('@sentry/node');
 const { enviarMensagemWhatsApp, executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
+const { ehBsuid } = require('./telefone');
 const { salvarMensagem, salvarRespostaAssistente } = require('./whatsapp-ia');
 const { JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, motivoComLinkConversa, pareceMensagemDeRobo } = require('./whatsapp-envio');
 
@@ -69,7 +70,7 @@ async function processarRelatorioSemanal(agora = new Date()) {
 
 // João ou a pessoa do relatório semanal; null pra todo o resto (clientes).
 async function membroDaEquipe(telefone) {
-  if (!pool) return null;
+  if (!pool || ehBsuid(telefone)) return null;
   const final = String(telefone || '').replace(/\D/g, '').slice(-11);
   if (final === JOAO_FINANCEIRO_WHATSAPP_NUMBER.slice(-11)) return { nome: 'João' };
   const cadastrado = (await buscarMensagemConfig('relatorio_semanal_telefone')).replace(/\D/g, '').slice(-11);

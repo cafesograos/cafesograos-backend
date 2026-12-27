@@ -6,7 +6,8 @@
 // autenticada por token (WHATSAPP_TOKEN) contra a Graph API, e o número é
 // identificado pelo ID da conta (WHATSAPP_WABA_ID).
 
-const { comNonoDigito } = require('./telefone');
+const { chaveConversa, comNonoDigito, ehBsuid } = require('./telefone');
+const { carregarIdentidades, chaveAtual, identificar, juntarConversas, salvarIdentidade, trocaDeIdentidade } = require('./whatsapp-identidade');
 const GRAPH_API_VERSION = 'v25.0';
 const GRAPH_API_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
@@ -124,10 +125,12 @@ function enfileirarMensagemRecebida(telefone, texto, jidOriginal, imagemReservad
     const textoCombinado = buffer.textos.join('\n');
     const ids = idsEmEspera.get(telefone) || [];
     idsEmEspera.delete(telefone);
-    executarEmFilaPorTelefone(telefone, () => handlerMensagem(telefone, textoCombinado, buffer.jid, buffer.imagens)).catch((err) => {
+    // O telefone (ou o BSUID novo) pode ter aparecido durante a espera.
+    const chave = chaveAtual(telefone);
+    executarEmFilaPorTelefone(chave, () => handlerMensagem(chave, textoCombinado, chaveAtual(buffer.jid), buffer.imagens)).catch((err) => {
       console.error('[whatsapp-oficial] erro ao processar mensagem recebida:', err.message);
     }).then(() => marcarEntradaTratada(ids));
-  }, NUMEROS_INTERNOS.has(String(telefone).replace(/\D/g, '')) ? JANELA_AGRUPAMENTO_INTERNO_MS : JANELA_AGRUPAMENTO_MS);
+  }, NUMEROS_INTERNOS.has(chaveConversa(telefone)) ? JANELA_AGRUPAMENTO_INTERNO_MS : JANELA_AGRUPAMENTO_MS);
 }
 
 // ---- Fila gravada no banco (18/12/2026) ----
@@ -166,15 +169,15 @@ async function retomarMensagensPerdidas() {
   try {
     await poolEntrada.query(`DELETE FROM whatsapp_entrada WHERE recebida_em < now() - interval '7 days'`);
     const { rows } = await poolEntrada.query(
-      `SELECT msg_id, corpo FROM whatsapp_entrada
+      `SELECT msg_id, telefone, corpo FROM whatsapp_entrada
        WHERE tratada_em IS NULL AND recebida_em > now() - interval '20 hours'
          AND recebida_em < now() - interval '3 minutes' ORDER BY recebida_em`
     );
-    for (const { msg_id: id, corpo } of rows) {
+    for (const { msg_id: id, telefone, corpo } of rows) {
       // Já está na memória DESTE processo: está na espera normal, não se perdeu.
       if (jaProcessada(id)) continue;
       console.log(`[whatsapp-oficial] retomando mensagem ${id}, que ficou sem resposta num reinício.`);
-      corpo.from = comNonoDigito(corpo.from);
+      corpo.from = chaveAtual(comNonoDigito(telefone));
       idsEmEspera.set(corpo.from, [...(idsEmEspera.get(corpo.from) || []), id]);
       tratarMensagemRecebida(corpo);
     }
@@ -205,20 +208,27 @@ async function obterPhoneNumberId() {
   return phoneNumberIdCache;
 }
 
+// Pra quem mandar: "to" com o telefone, ou "recipient" com o BSUID de quem não
+// mostra o telefone. A Meta recusa BSUID no "to".
+function destinatario(telefoneOuJid) {
+  if (ehBsuid(telefoneOuJid)) return { recipient_type: 'individual', recipient: String(telefoneOuJid) };
+  // Aceita tanto número puro quanto o formato de JID que o Baileys usava
+  // ("5511999999999@s.whatsapp.net") — extrai só os dígitos, porque quem já
+  // chamava essas funções continua passando valores nesses dois formatos.
+  const numero = String(telefoneOuJid || '').replace(/\D/g, '');
+  if (!numero) throw new Error('Telefone inválido.');
+  return { to: numero };
+}
+
 async function enviarMensagemWhatsApp(telefoneOuJid, texto) {
   const token = process.env.WHATSAPP_TOKEN;
   if (!token) throw new Error('WhatsApp não configurado (WHATSAPP_TOKEN ausente).');
-  // Aceita tanto número puro quanto o formato de JID que o Baileys usava
-  // ("5511999999999@s.whatsapp.net") — extrai só os dígitos, porque quem já
-  // chamava essa função (ex.: escalarAtendimento em server.js) continua
-  // passando valores nesses dois formatos.
-  const numero = String(telefoneOuJid || '').replace(/\D/g, '');
-  if (!numero) throw new Error('Telefone inválido.');
+  const para = destinatario(telefoneOuJid);
   const phoneNumberId = await obterPhoneNumberId();
   const res = await fetch(`${GRAPH_API_BASE}/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: numero, type: 'text', text: { body: texto } })
+    body: JSON.stringify({ messaging_product: 'whatsapp', ...para, type: 'text', text: { body: texto } })
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || 'Falha ao enviar mensagem pelo WhatsApp.');
@@ -234,13 +244,12 @@ async function enviarMensagemWhatsApp(telefoneOuJid, texto) {
 async function enviarImagemWhatsApp(telefoneOuJid, link, legenda) {
   const token = process.env.WHATSAPP_TOKEN;
   if (!token) throw new Error('WhatsApp não configurado (WHATSAPP_TOKEN ausente).');
-  const numero = String(telefoneOuJid || '').replace(/\D/g, '');
-  if (!numero) throw new Error('Telefone inválido.');
+  const para = destinatario(telefoneOuJid);
   const phoneNumberId = await obterPhoneNumberId();
   const res = await fetch(`${GRAPH_API_BASE}/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: numero, type: 'image', image: { link, caption: legenda || undefined } })
+    body: JSON.stringify({ messaging_product: 'whatsapp', ...para, type: 'image', image: { link, caption: legenda || undefined } })
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || 'Falha ao enviar imagem pelo WhatsApp.');
@@ -260,8 +269,7 @@ async function enviarImagemWhatsApp(telefoneOuJid, link, legenda) {
 async function enviarTemplateWhatsApp(telefoneOuJid, nomeTemplate, parametros = {}) {
   const token = process.env.WHATSAPP_TOKEN;
   if (!token) throw new Error('WhatsApp não configurado (WHATSAPP_TOKEN ausente).');
-  const numero = String(telefoneOuJid || '').replace(/\D/g, '');
-  if (!numero) throw new Error('Telefone inválido.');
+  const para = destinatario(telefoneOuJid);
   const phoneNumberId = await obterPhoneNumberId();
   const nomesVariaveis = Object.keys(parametros);
   const res = await fetch(`${GRAPH_API_BASE}/${phoneNumberId}/messages`, {
@@ -269,7 +277,7 @@ async function enviarTemplateWhatsApp(telefoneOuJid, nomeTemplate, parametros = 
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messaging_product: 'whatsapp',
-      to: numero,
+      ...para,
       type: 'template',
       template: {
         name: nomeTemplate,
@@ -696,7 +704,39 @@ async function registrarStatusEnvio(status) {
 // e também loga status de entrega (sent/delivered/read/failed) —
 // sem isso a gente nunca saberia se um envio que a API aceitou ("accepted")
 // de fato chegou no celular do cliente ou falhou silenciosamente depois.
+// Quem mandou a mensagem. Quase sempre vem o telefone ("from"); de quem usa
+// nome de usuário pode vir só o BSUID ("from_user_id").
+function reconhecer({ telefone, bsuid, contatos }) {
+  const contato = (contatos || []).find((c) => bsuid && c.user_id === bsuid);
+  const { chave, juntar, salvar } = identificar({ telefone: telefone || contato?.wa_id, bsuid, username: contato?.profile?.username });
+  guardarIdentidade({ juntar, salvar });
+  return chave;
+}
+
+function guardarIdentidade({ juntar, salvar }) {
+  // Nas filas das duas conversas: nenhuma resposta sai no meio da junção.
+  const tarefa = juntar
+    ? executarEmFilaPorTelefone(juntar.para, () => executarEmFilaPorTelefone(juntar.de, () => juntarConversas(juntar)))
+    : salvar && salvarIdentidade(salvar);
+  if (tarefa) tarefa.catch((err) => avisarSentry(`WhatsApp: não consegui guardar quem é o cliente: ${err.message}`));
+}
+
+function avisarSentry(mensagem, extra) {
+  console.error(`[whatsapp-oficial] ${mensagem}`);
+  try {
+    require('@sentry/node').captureMessage(mensagem, { level: 'warning', extra });
+  } catch (_) { /* Sentry indisponível não pode quebrar o webhook */ }
+}
+
+// Ao subir, espera carregar quem é quem: sem isso, uma mensagem só com BSUID de
+// cliente conhecido abriria uma conversa nova.
+let carregandoIdentidades = null;
 function processarWebhookRecebido(body) {
+  if (!carregandoIdentidades) return processarEventos(body);
+  return carregandoIdentidades.then(() => processarEventos(body)).catch((err) => avisarSentry(`WhatsApp: erro ao processar webhook: ${err.message}`));
+}
+
+function processarEventos(body) {
   const entradas = body?.entry || [];
   for (const entrada of entradas) {
     for (const mudanca of entrada.changes || []) {
@@ -704,24 +744,38 @@ function processarWebhookRecebido(body) {
 
       for (const status of valor?.statuses || []) {
         registrarStatusEnvio(status);
+        const quem = status.recipient_id || status.recipient_user_id;
+        // O aviso de entrega também traz telefone e BSUID juntos: guarda o par
+        // mesmo de quem ainda não respondeu.
+        const contato = (valor.contacts || []).find((c) => c.user_id && c.user_id === status.recipient_user_id);
+        if (contato?.wa_id && status.recipient_type !== 'group') reconhecer({ telefone: contato.wa_id, bsuid: contato.user_id, contatos: valor.contacts });
         if (status.status === 'failed') {
           const erro = status.errors?.[0];
-          console.error(`[whatsapp-oficial] ENTREGA FALHOU pra ${status.recipient_id}: (#${erro?.code}) ${erro?.title || erro?.message || 'sem detalhe'}`);
+          console.error(`[whatsapp-oficial] ENTREGA FALHOU pra ${quem}: (#${erro?.code}) ${erro?.title || erro?.message || 'sem detalhe'}`);
           // 08/12/2026: antes ficava só no log -- um template rejeitado pela
           // Meta (ex.: limite de Marketing por pessoa) passava despercebido.
           try {
             require('@sentry/node').captureMessage(`WhatsApp: entrega falhou (#${erro?.code}) ${erro?.title || erro?.message || ''}`.trim(), {
-              level: 'warning', extra: { recipient: status.recipient_id, msgId: status.id, erro }
+              level: 'warning', extra: { recipient: quem, msgId: status.id, erro }
             });
           } catch (_) { /* Sentry indisponível não pode quebrar o webhook */ }
         } else {
-          console.log(`[whatsapp-oficial] status "${status.status}" pra ${status.recipient_id} (msg ${status.id}).`);
+          console.log(`[whatsapp-oficial] status "${status.status}" pra ${quem} (msg ${status.id}).`);
         }
       }
 
       for (const msg of valor?.messages || []) {
-        if (!msg.from) continue;
-        msg.from = comNonoDigito(msg.from);
+        // Cliente trocou de número: é aviso da Meta, não é mensagem dele.
+        if (msg.type === 'system') {
+          const troca = trocaDeIdentidade(msg.system);
+          if (troca) guardarIdentidade(troca);
+          continue;
+        }
+        msg.from = reconhecer({ telefone: msg.from, bsuid: msg.from_user_id, contatos: valor.contacts });
+        if (!msg.from) {
+          avisarSentry('WhatsApp: mensagem sem telefone e sem BSUID, não dá pra responder.', { msgId: msg.id, tipo: msg.type });
+          continue;
+        }
         if (msg.id && jaProcessada(msg.id)) {
           console.log(`[whatsapp-oficial] mensagem ${msg.id} já processada (reentrega da Meta) — ignorada.`);
           continue;
@@ -745,6 +799,7 @@ module.exports = {
   textoDoTemplateWhatsApp,
   templateAprovadoWhatsApp,
   definirHandlerMensagem,
+  retomarMensagensPerdidas,
   processarWebhookRecebido,
   getStatusConexao,
   // Exportado pra server.js também serializar escritas que tocam o
@@ -760,6 +815,9 @@ module.exports = {
   // funções viram no-op.
   iniciarWhatsApp: async (pool) => {
     poolEntrada = pool;
+    carregandoIdentidades = carregarIdentidades(pool)
+      .catch((err) => avisarSentry(`WhatsApp: não consegui carregar quem é quem: ${err.message}`))
+      .then(() => { carregandoIdentidades = null; });
     // Espera 3 min: numa publicação o servidor antigo ainda pode estar
     // terminando de responder, e retomar cedo demais responderia em dobro.
     setTimeout(retomarMensagensPerdidas, 3 * 60 * 1000);

@@ -6,6 +6,7 @@ const Sentry = require('@sentry/node');
 const { PRODUCTS } = require('./products');
 const { definirHandlerMensagem, enviarMensagemWhatsApp, executarEmFilaPorTelefone } = require('./whatsapp-oficial');
 const { pool } = require('./db');
+const { chaveConversa } = require('./telefone');
 const { responderDono, responderMensagem, salvarMensagem, salvarRespostaAssistente } = require('./whatsapp-ia');
 const { blackFridayInfoParaPrompt, enviarImagemPromocionalViaAtendimento, enviarLaudoViaAtendimento } = require('./regras');
 const { OWNER_WHATSAPP_NUMBER, clienteDentroDaJanela24h, escalarAtendimento, notificarAtacadoJoao, notificarTrocaDevolucao, pareceMensagemDeRobo, registrarAutorizacaoPedidoWhatsApp, registrarDescadastroWhatsApp } = require('./whatsapp-envio');
@@ -31,7 +32,7 @@ definirHandlerMensagem(async (telefone, texto, jidOriginal, imagens) => {
   // linha "SAIR" sozinha ali dentro. Isso também evita falso positivo em
   // frases comuns tipo "posso sair pra buscar na loja?" ou "vou sair de
   // viagem", que têm a palavra mas não são um pedido de opt-out.
-  const ehMensagemDoDono = telefone.replace(/\D/g, '') === OWNER_WHATSAPP_NUMBER.replace(/\D/g, '');
+  const ehMensagemDoDono = chaveConversa(telefone) === OWNER_WHATSAPP_NUMBER.replace(/\D/g, '');
   // 03/12/2026: além de "sair", aceita as outras palavras isoladas mais
   // comuns pra pedir pra parar (a Meta exige respeitar qualquer pedido, não
   // só a palavra do template). Frases mais longas ("não quero mais

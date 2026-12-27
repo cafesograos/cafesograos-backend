@@ -5,7 +5,8 @@
 const { executarEmFilaPorTelefone, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 const { rastrearEtiquetas } = require('./shipping');
-const { SEM_NOME, dentroDoHorarioComercial, nomeDoTelefone, nomeParaMensagem, telefoneParaE164 } = require('./regras');
+const { SEM_NOME, dentroDoHorarioComercial, nomeDoTelefone, nomeParaMensagem, telefoneParaE164, ultimosDigitosTelefone } = require('./regras');
+const { rotuloCliente } = require('./whatsapp-identidade');
 const { DATA_CONSENTIMENTO_WHATSAPP_CHECKOUT, DATA_CONSENTIMENTO_WHATSAPP_POPUP, JOAO_FINANCEIRO_WHATSAPP_NUMBER, OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, clienteDentroDaJanela24h, enviarTemplateWhatsApp, estaDescadastradoWhatsApp, fluxoPausado, motivoComLinkConversa, pareceMensagemDeRobo, temConsentimentoMarketingWhatsApp } = require('./whatsapp-envio');
 
 async function processarFilaBoasVindasWhatsApp() {
@@ -625,24 +626,24 @@ const PADRAO_DESPEDIDA = /^(ok+|okay|blz|beleza|show|top|perfeito|combinado|cert
 
 async function motivoParaNaoRetomarConversa(phone) {
   if (await estaDescadastradoWhatsApp(phone)) return 'pediu pra sair';
-  const digitos = String(phone || '').replace(/\D/g, '').slice(-11);
+  const digitos = ultimosDigitosTelefone(phone);
   if (digitos === (await buscarMensagemConfig('relatorio_semanal_telefone')).slice(-11)) return 'é da equipe (relatório semanal)';
   const { rows: escal } = await pool.query(
     `SELECT 1 FROM whatsapp_escalacoes WHERE respondido_em IS NULL AND created_at > now() - interval '3 days'
-       AND RIGHT(regexp_replace(telefone_cliente, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+       AND (RIGHT(regexp_replace(telefone_cliente, '\\D', '', 'g'), 11) = $1 OR telefone_cliente = $1) LIMIT 1`,
     [digitos]
   );
   if (escal.length) return 'está esperando resposta da equipe';
   const { rows: pedidos } = await pool.query(
     `SELECT 1 FROM orders WHERE created_at > now() - interval '36 hours'
-       AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+       AND (RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 OR whatsapp_id = $1) LIMIT 1`,
     [digitos]
   );
   if (pedidos.length) return 'fez pedido nas últimas 36h (cobrança/confirmação já cuidam)';
   const { rows: aCaminho } = await pool.query(
     `SELECT 1 FROM orders WHERE status = 'approved' AND melhorenvio_order_id IS NOT NULL AND entregue_em IS NULL
        AND created_at > now() - interval '30 days'
-       AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 LIMIT 1`,
+       AND (RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = $1 OR whatsapp_id = $1) LIMIT 1`,
     [digitos]
   );
   if (aCaminho.length) return 'está esperando um pedido chegar';
@@ -747,13 +748,13 @@ async function lembrarDonoCasosParados() {
     );
     const porTelefone = new Map();
     for (const r of rows.sort((a, b) => a.created_at - b.created_at)) {
-      const chave = String(r.telefone_cliente).replace(/\D/g, '').slice(-11);
+      const chave = ultimosDigitosTelefone(r.telefone_cliente);
       porTelefone.set(chave, { ...r, ids: [...(porTelefone.get(chave)?.ids || []), r.id] });
     }
     for (const c of porTelefone.values()) {
       try {
         await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, {
-          telefone_cliente: c.telefone_cliente,
+          telefone_cliente: rotuloCliente(c.telefone_cliente),
           motivo: motivoComLinkConversa(`LEMBRETE, esperando sua resposta há mais de 1 hora: ${c.motivo || 'não especificado'}`, c.telefone_cliente, '/admin')
         });
       } catch (err) {

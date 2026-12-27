@@ -7,4 +7,16 @@ function comNonoDigito(telefone) {
   return String(telefone || '').replace(/^(\+?55[1-9][0-9])([6-9][0-9]{7})$/, '$19$2');
 }
 
-module.exports = { comNonoDigito };
+// BSUID: código que a Meta manda no lugar do telefone de quem usa nome de
+// usuário (ver whatsapp-identidade.js). Nunca tirar as letras dele: o que sobra
+// pode virar o número de outra pessoa.
+function ehBsuid(valor) {
+  return /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/.test(String(valor || ''));
+}
+
+// Como a conversa é guardada no banco: só os dígitos do telefone, ou o BSUID.
+function chaveConversa(valor) {
+  return ehBsuid(valor) ? String(valor) : String(valor || '').replace(/\D/g, '');
+}
+
+module.exports = { comNonoDigito, ehBsuid, chaveConversa };

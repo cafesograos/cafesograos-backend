@@ -6,6 +6,8 @@ const Sentry = require('@sentry/node');
 const { enviarTemplateWhatsApp: enviarTemplateWhatsAppMeta, getStatusConexao: getStatusWhatsApp, templateAprovadoWhatsApp, textoDoTemplateWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 const { BACKEND_URL, SEM_NOME, TEMPLATES_SEM_NOME, nomeParaMensagem, telefoneParaE164, ultimosDigitosTelefone } = require('./regras');
+const { chaveConversa, ehBsuid } = require('./telefone');
+const { rotuloCliente } = require('./whatsapp-identidade');
 const { RETIRADA_MARCADOR } = require('./html');
 
 async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
@@ -25,7 +27,7 @@ async function enviarTemplateWhatsApp(telefone, nomeTemplate, parametros = {}) {
   }
   const resultado = await enviarTemplateWhatsAppMeta(telefone, nomeTemplate, parametros);
   try {
-    let digitos = String(telefone || '').replace(/\D/g, '');
+    let digitos = chaveConversa(telefone);
     if (digitos.length === 10 || digitos.length === 11) digitos = '55' + digitos;
     const internos = [OWNER_WHATSAPP_NUMBER, JOAO_FINANCEIRO_WHATSAPP_NUMBER]
       .map((n) => String(n || '').replace(/\D/g, '').slice(-11)).filter(Boolean);
@@ -149,10 +151,10 @@ async function clienteDentroDaJanela24h(telefone) {
   if (!pool) return false;
   const { rows } = await pool.query(
     `SELECT 1 FROM whatsapp_mensagens
-     WHERE RIGHT(phone, 11) = $1 AND role = 'user' AND created_at >= now() - interval '24 hours'
+     WHERE (RIGHT(phone, 11) = $1 OR phone = $1) AND role = 'user' AND created_at >= now() - interval '24 hours'
      LIMIT 1`,
     // Últimos 11 dígitos: há quem chame com "+55..." e o histórico guarda "55...".
-    [String(telefone || '').replace(/\D/g, '').slice(-11)]
+    [ultimosDigitosTelefone(telefone)]
   );
   return rows.length > 0;
 }
@@ -178,7 +180,7 @@ async function clienteDentroDaJanela24h(telefone) {
 // existia). Compara pelos últimos 11 dígitos pra não depender de formato
 // (+55, parênteses, traço). Erro de leitura = sem consentimento.
 async function temConsentimentoMarketingWhatsApp(telefone) {
-  if (!pool) return false;
+  if (!pool || ehBsuid(telefone)) return false;
   const digits = String(telefone || '').replace(/\D/g, '').slice(-11);
   if (digits.length < 10) return false;
   try {
@@ -210,6 +212,7 @@ async function registrarDescadastroWhatsApp(telefone) {
   const digits = ultimosDigitosTelefone(telefone);
   if (!digits) return;
   await pool.query(`INSERT INTO whatsapp_opt_out (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
+  if (ehBsuid(telefone)) await repassarEscolhasAosPedidos(telefone);
 }
 
 // Autorização dada na conversa com a IA pra receber avisos do pedido (ver
@@ -217,9 +220,25 @@ async function registrarDescadastroWhatsApp(telefone) {
 // feito pela IA (canal_venda 'whatsapp_ia') só saem pra quem está lá.
 async function registrarAutorizacaoPedidoWhatsApp(telefone) {
   if (!pool) return;
-  const digits = String(telefone || '').replace(/\D/g, '').slice(-11);
+  const digits = ultimosDigitosTelefone(telefone);
   if (digits.length < 10) return;
   await pool.query(`INSERT INTO whatsapp_consentimento_pedido (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`, [digits]);
+  if (ehBsuid(telefone)) await repassarEscolhasAosPedidos(telefone);
+}
+
+// Quem conversa sem mostrar o telefone informa um pra entrega, e os avisos do
+// pedido saem pra esse telefone. A autorização e o "SAIR" dados na conversa
+// valem pra ele também. Chamado aqui e quando o pedido é criado.
+async function repassarEscolhasAosPedidos(bsuid) {
+  for (const tabela of ['whatsapp_opt_out', 'whatsapp_consentimento_pedido']) {
+    await pool.query(
+      `INSERT INTO ${tabela} (telefone)
+       SELECT DISTINCT RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) FROM orders
+       WHERE whatsapp_id = $1 AND customer_phone <> '' AND EXISTS (SELECT 1 FROM ${tabela} WHERE telefone = $1)
+       ON CONFLICT (telefone) DO NOTHING`,
+      [bsuid]
+    );
+  }
 }
 
 async function estaDescadastradoWhatsApp(telefone) {
@@ -344,7 +363,7 @@ const JOAO_FINANCEIRO_WHATSAPP_NUMBER = '5516996285312';
 // de template não aceita quebra de linha nem muitos espaços seguidos.
 function motivoComLinkConversa(motivo, telefoneCliente, prefixo) {
   const texto = String(motivo || 'não especificado').replace(/\s+/g, ' ').trim().slice(0, 550);
-  const digitos = String(telefoneCliente || '').replace(/\D/g, '');
+  const digitos = chaveConversa(telefoneCliente);
   return digitos ? `${texto} | Conversa e fotos: ${BACKEND_URL}${prefixo}/whatsapp/conversas/${digitos}` : texto;
 }
 
@@ -356,7 +375,7 @@ async function escalarAtendimento(telefoneCliente, motivo) {
         [telefoneCliente, motivo || 'não especificado']
       );
     }
-    await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivo, telefoneCliente, '/admin') });
+    await enviarTemplateWhatsApp(OWNER_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: rotuloCliente(telefoneCliente), motivo: motivoComLinkConversa(motivo, telefoneCliente, '/admin') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o dono sobre escalação:', err.message);
     Sentry.captureException(err, { extra: { telefoneCliente, motivo, etapa: 'escalar_atendimento' } });
@@ -388,7 +407,7 @@ async function notificarTrocaDevolucao(telefoneCliente, motivo) {
     }
   }
   try {
-    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivo, telefoneCliente, '/vendedor') });
+    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: rotuloCliente(telefoneCliente), motivo: motivoComLinkConversa(motivo, telefoneCliente, '/vendedor') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o João sobre troca/devolução:', err.message);
     // Sem alerta visível, uma falha aqui só aparecia como console.error
@@ -421,7 +440,7 @@ async function notificarTrocaDevolucao(telefoneCliente, motivo) {
 async function notificarAtacadoJoao(telefoneCliente, motivo) {
   const motivoTexto = `ATACADO/REVENDA: ${motivo || 'cliente quer comprar no atacado'}`.slice(0, 300);
   try {
-    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: telefoneCliente, motivo: motivoComLinkConversa(motivoTexto, telefoneCliente, '/vendedor') });
+    await enviarTemplateWhatsApp(JOAO_FINANCEIRO_WHATSAPP_NUMBER, WHATSAPP_TEMPLATES.escalacao, { telefone_cliente: rotuloCliente(telefoneCliente), motivo: motivoComLinkConversa(motivoTexto, telefoneCliente, '/vendedor') });
   } catch (err) {
     console.error('[whatsapp-ia] falha ao avisar o João sobre atacado:', err.message);
     Sentry.captureException(err, { extra: { telefoneCliente, motivo, etapa: 'notificar_atacado_joao' } });
@@ -465,6 +484,7 @@ module.exports = {
   temConsentimentoMarketingWhatsApp,
   registrarDescadastroWhatsApp,
   registrarAutorizacaoPedidoWhatsApp,
+  repassarEscolhasAosPedidos,
   estaDescadastradoWhatsApp,
   WHATSAPP_TEMPLATES,
   TELEFONE_TESTE_IA,

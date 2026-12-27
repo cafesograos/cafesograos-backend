@@ -8,6 +8,8 @@ const { calcularFrete, enderecoDoCep } = require('./shipping');
 const { criarLinkPagamento } = require('./infinitepay');
 const { pool } = require('./db');
 const { BACKEND_URL, SITE_URL, blackFridayAtiva, copoBlackFridayParaSubtotal, freteGratisParaCep, limiteFreteGratisParaCep, reais, telefoneParaE164 } = require('./regras');
+const { ehBsuid } = require('./telefone');
+const { repassarEscolhasAosPedidos } = require('./whatsapp-envio');
 const { RETIRADA_MARCADOR } = require('./html');
 const { OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA } = require('./whatsapp-envio');
 
@@ -21,7 +23,7 @@ const { OWNER_WHATSAPP_NUMBER, TELEFONE_TESTE_IA } = require('./whatsapp-envio')
 // Telefone vazio/ausente ainda conta como elegível a 1 (igual ao código
 // original de criarPedidoViaAtendimento): nunca bate em "já comprou" nem em
 // "tel>=10 dígitos", então cai no caso simples de primeira compra.
-async function brindeQuantidadeViaAtendimento(telefone) {
+async function brindeQuantidadeViaAtendimento(telefone, whatsappId) {
   // Mesma pausa do brinde de boas-vindas no site (ver freeGift em
   // /api/create-preference) -- sem isso, quem comprasse pelo WhatsApp ou
   // pelo vendedor durante a Black continuava ganhando o Drip Coffee antigo
@@ -31,8 +33,8 @@ async function brindeQuantidadeViaAtendimento(telefone) {
   const telefoneOuVazio = String(telefone || '');
   const { rows: jaComprou } = await pool.query(
     `SELECT 1 FROM orders WHERE status = 'approved'
-     AND RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11) LIMIT 1`,
-    [telefoneOuVazio]
+     AND (RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11) OR whatsapp_id = $2) LIMIT 1`,
+    [telefoneOuVazio, whatsappId || null]
   );
   if (jaComprou.length > 0) return 0;
   const telefoneDigits = telefoneOuVazio.replace(/\D/g, '');
@@ -143,6 +145,8 @@ function faixaGratisPerto(limite, subtotal, frete) {
   return limite - subtotal <= frete * 1.5 ? { gratisAPartirDe: limite } : {};
 }
 
+// Não casa com pedido nenhum. Texto vazio casaria com os pedidos sem telefone.
+const SEM_TELEFONE = '00000000000';
 async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
   // Falha explícita, igual criarPedidoViaAtendimento — sem isso,
   // brindeQuantidadeViaAtendimento sozinha trataria o pool ausente como "0
@@ -160,7 +164,7 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
     throw new Error('Muitos cálculos de frete seguidos — espere um pouco antes de tentar de novo.');
   }
 
-  const brindeQuantidade = await brindeQuantidadeViaAtendimento(telefone);
+  const brindeQuantidade = await (ehBsuid(telefone) ? brindeQuantidadeViaAtendimento(SEM_TELEFONE, telefone) : brindeQuantidadeViaAtendimento(telefone));
   const { pesoTotalKg: pesoTotalKgSemCopo, subtotalCatalogo } = pesoESubtotalViaAtendimento(itensValidados, brindeQuantidade);
   // Mesma decisão do checkout do site e da criação real do pedido da IA
   // (copoBlackFridayParaSubtotal é compartilhada) — sem somar esse peso
@@ -192,8 +196,15 @@ async function calcularFretePreviewViaAtendimento({ cep, telefone, itens }) {
 // duas diferenças: aplica o brinde de boas-vindas automático (igual ao
 // checkout do site) e entende a regra especial de frete grátis de Araraquara.
 // Sem desconto por enquanto (decisão do dono, Araraquara/CRM ainda em teste).
-async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado, destinatario }) {
+async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero, complemento, bairro, cidade, estado, itens, araraquaraConfirmado, destinatario, telefone_contato: telefoneContato }) {
   if (!pool) throw new Error('Banco de dados não configurado.');
+  // Cliente que não mostra o telefone: a transportadora precisa de um, então
+  // vale o que ele informou. O BSUID liga o pedido a esta conversa.
+  const whatsappId = ehBsuid(telefone) ? telefone : null;
+  if (whatsappId) {
+    telefone = telefoneParaE164(telefoneContato)?.slice(1);
+    if (!telefone) throw new Error('Este cliente não mostra o telefone no WhatsApp. Peça um telefone com DDD para a entrega e chame de novo com telefone_contato.');
+  }
 
   const itensValidados = validarItensViaAtendimento(itens);
   if (itensValidados.length === 0) throw new Error('Nenhum item válido informado.');
@@ -212,7 +223,7 @@ async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero
 
   // Brinde de boas-vindas (ver brindeQuantidadeViaAtendimento acima — fonte
   // única dessa regra, compartilhada com a prévia de frete).
-  const brindeQuantidade = await brindeQuantidadeViaAtendimento(telefone);
+  const brindeQuantidade = await brindeQuantidadeViaAtendimento(telefone, whatsappId);
 
   const { subtotalCatalogo, brindeProduto, pesoTotalKg: pesoTotalKgInicial } = pesoESubtotalViaAtendimento(itensValidados, brindeQuantidade);
   let pesoTotalKg = pesoTotalKgInicial;
@@ -273,17 +284,21 @@ async function criarPedidoViaAtendimento({ nome, telefone, cep, endereco, numero
   const finalizarToken = crypto.randomBytes(18).toString('base64url');
 
   const sqlInsertIA = `INSERT INTO orders
-      (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, canal_venda, shipping_origem, finalizar_token, link_pagamento)
-     VALUES ($1,'pending',$2,NULL,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULL,NULL,'whatsapp_ia',$19,$20,$21)
+      (preference_id, status, customer_name, customer_email, customer_phone, customer_cpf, cep, address, address_number, address_complement, neighborhood, city, state, items, shipping_cost, shipping_carrier, shipping_service_id, shipping_weight_kg, total, free_gift, discount_id, discount_percent, canal_venda, shipping_origem, finalizar_token, link_pagamento, whatsapp_id)
+     VALUES ($1,'pending',$2,NULL,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULL,NULL,'whatsapp_ia',$19,$20,$21,$22)
      RETURNING id`;
   const valoresInsertIA = (freeGiftFinal) => [
     orderNsu, nome, telefone || null, null, cep, endereco, numero, complemento || null,
     bairro, cidade, estado, JSON.stringify(itensParaPedido),
     shippingCost, shippingCarrier, shippingServiceId, Number(pesoTotalKg.toFixed(3)), total,
     freeGiftFinal,
-    freteCalculado.origem, finalizarToken, initPoint
+    freteCalculado.origem, finalizarToken, initPoint, whatsappId
   ];
   const { rows: [criado] } = await pool.query(sqlInsertIA, valoresInsertIA(brindeQuantidade > 0));
+  if (whatsappId) {
+    await repassarEscolhasAosPedidos(whatsappId)
+      .catch((err) => console.error(`[whatsapp-ia] pedido #${criado.id}: não consegui repassar a autorização de avisos:`, err.message));
+  }
   console.log(`[whatsapp-ia] pedido criado — ${orderNsu} (${nome}, ${reais(total)})`);
 
   return { link: `${SITE_URL}/finalizar.html#${finalizarToken}`, pedido: criado.id, resumo: itensParaPedido, shippingCost, shippingCarrier, gratis: freteGratis, total, origem: freteCalculado.origem };
@@ -321,10 +336,13 @@ async function consultarPedidoPorTelefone(telefone) {
   // com "55"; comparação exata nunca bateria entre os dois canais.
   const { rows } = await pool.query(
     `SELECT id, status, items, total, shipping_cost, tracking_code, shipping_origem, shipping_carrier, canal_venda, created_at, finalizar_token, link_pagamento FROM orders
-     WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11)
+     WHERE RIGHT(regexp_replace(customer_phone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11) OR whatsapp_id = $2
      ORDER BY created_at DESC LIMIT 4`,
-    [telefone]
+    [ehBsuid(telefone) ? SEM_TELEFONE : telefone, telefone]
   );
+  // Nunca procurar por um telefone que o cliente digitou: qualquer um poderia
+  // ver o pedido de outra pessoa.
+  if (!rows[0] && ehBsuid(telefone)) return { encontrado: false, motivo: 'O cliente não mostra o telefone no WhatsApp, então só aparecem pedidos feitos nesta conversa. Pode existir pedido do site: siga a regra CLIENTE SEM TELEFONE.' };
   if (!rows[0]) return { encontrado: false };
   const o = rows[0];
   const retiradaNaLoja = o.shipping_origem === 'retirada';
@@ -424,7 +442,7 @@ async function marcarInteresseSemFechamento(telefoneCliente, produtoInteresse, v
 // critério usado pro resto do sistema (telefone pode vir com ou sem "55"
 // na frente dependendo do canal).
 async function buscarClienteConhecido(telefone) {
-  if (!pool) return null;
+  if (!pool || ehBsuid(telefone)) return null;
   const { rows } = await pool.query(
     `SELECT nome_contato, empresa, observacao FROM clientes_conhecidos
      WHERE RIGHT(regexp_replace(telefone, '\\D', '', 'g'), 11) = RIGHT(regexp_replace($1, '\\D', '', 'g'), 11)

@@ -9,6 +9,8 @@ const { limparDelimitador, responderMensagem, salvarRespostaAssistente } = requi
 const { pool } = require('./db');
 const { app } = require('./app');
 const { blackFridayInfoParaPrompt, enviarImagemPromocionalViaAtendimento, escapeHtml, reais, telefoneParaE164 } = require('./regras');
+const { chaveConversa, ehBsuid } = require('./telefone');
+const { rotuloCliente } = require('./whatsapp-identidade');
 const { adminLayout, asyncHandler, renderizarBolhasMensagem } = require('./html');
 const { TELEFONE_TESTE_IA, WHATSAPP_TEMPLATES, automacoesWhatsAppPausadas, buscarMensagemConfig, escalarAtendimento, fluxoPausado, notificarTrocaDevolucao, upsertMensagemConfig } = require('./whatsapp-envio');
 const { logAdminAcao } = require('./pedidos');
@@ -566,7 +568,7 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
       return `
       <a href="/admin/whatsapp/conversas/${encodeURIComponent(r.phone)}" class="pedido-card" style="max-width:480px;display:block;margin-bottom:12px;text-decoration:none;color:inherit;">
         <div class="pedido-topo">
-          <div class="pedido-cliente">${escapeHtml(r.lead_nome || r.phone)}</div>
+          <div class="pedido-cliente">${escapeHtml(r.lead_nome || rotuloCliente(r.phone))}</div>
           <div class="pedido-data">${escapeHtml(new Date(r.ultima_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }))}</div>
         </div>
         <div class="pedido-detalhe">${r.ultima_role === 'assistant' ? '🤖' : (r.ultima_role === 'template' ? '📨' : '🗣️')} ${escapeHtml(textoPreview.slice(0, 140))}${textoPreview.length > 140 ? '…' : ''}</div>
@@ -580,6 +582,11 @@ app.get('/admin/whatsapp/conversas', requireAdmin, asyncHandler(async (req, res)
 
 // Histórico completo de uma conversa — texto corrido, cliente de um lado e
 // IA do outro, igual a tela de um app de chat normal.
+// Sem telefone não existe link do WhatsApp: a resposta só sai por aqui.
+const linkWhatsApp = (phone) => ehBsuid(phone)
+  ? `${escapeHtml(rotuloCliente(phone))} · só dá para responder pelo número da loja`
+  : `<a href="https://wa.me/${escapeHtml(phone)}" target="_blank" rel="noopener noreferrer">${escapeHtml(phone)} ↗</a>`;
+
 // Mensagens de uma conversa com as fotos que o cliente mandou em cada uma.
 async function carregarConversaComMidias(phone, prefixoMidia) {
   const [{ rows: mensagens }, { rows: midias }] = await Promise.all([
@@ -612,12 +619,12 @@ app.get('/vendedor/whatsapp/midia/:id', requireVendedor, asyncHandler(enviarMidi
 // de troca/devolução, com as fotos — só a conversa, sem a lista de todas.
 app.get('/vendedor/whatsapp/conversas/:phone', requireVendedor, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const phone = chaveConversa(req.params.phone);
   if (!phone) return res.status(400).send('Telefone inválido.');
   const mensagens = await carregarConversaComMidias(phone, '/vendedor');
   const body = `
-    <h1>Conversa ${escapeHtml(phone)}</h1>
-    <p class="pedido-detalhe" style="margin-bottom:14px;"><a href="https://wa.me/${escapeHtml(phone)}" target="_blank" rel="noopener noreferrer">${escapeHtml(phone)} ↗</a> · ${mensagens.length} mensage${mensagens.length === 1 ? 'm' : 'ns'}</p>
+    <h1>Conversa ${escapeHtml(rotuloCliente(phone))}</h1>
+    <p class="pedido-detalhe" style="margin-bottom:14px;">${linkWhatsApp(phone)} · ${mensagens.length} mensage${mensagens.length === 1 ? 'm' : 'ns'}</p>
     <div style="display:flex;flex-direction:column;gap:10px;max-width:560px;">
       ${mensagens.map(renderizarBolhasMensagem).join('')}
     </div>
@@ -642,7 +649,7 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
   // cima), com o aviso mais novo à vista e os anteriores recolhidos.
   const porTelefone = new Map();
   for (const r of rows) {
-    const tel = String(r.telefone_cliente || '').replace(/\D/g, '');
+    const tel = chaveConversa(r.telefone_cliente);
     if (!porTelefone.has(tel)) porTelefone.set(tel, { tel, casos: [] });
     porTelefone.get(tel).casos.push(r);
   }
@@ -676,7 +683,7 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
       const para = [...new Set(g.casos.map((c) => c.tipo))].join(' e ');
       const nome = nomes.get(g.tel.slice(-11));
       return `<div class="card" style="margin-bottom:10px;padding:12px;">
-        <div style="font-weight:600;">${nome ? `${escapeHtml(nome)} · ` : ''}${escapeHtml(g.tel)}</div>
+        <div style="font-weight:600;">${nome ? `${escapeHtml(nome)} · ` : ''}${escapeHtml(rotuloCliente(g.tel))}</div>
         <div class="pedido-detalhe">${g.casos.length} aviso${g.casos.length === 1 ? '' : 's'} · para ${escapeHtml(para)} · ${g.casos.length === 1 ? escapeHtml(fmt(ultimo.created_at)) : `de ${escapeHtml(fmt(g.casos[g.casos.length - 1].created_at))} a ${escapeHtml(fmt(ultimo.created_at))}`}</div>
         <div style="margin:6px 0;"><span class="pedido-detalhe">Mais recente (${escapeHtml(fmt(ultimo.created_at))}):</span> ${escapeHtml(String(ultimo.motivo || '').slice(0, 400))}</div>
         ${anteriores.length ? `<details style="margin:6px 0;"><summary class="pedido-detalhe" style="cursor:pointer;">Ver ${anteriores.length === 1 ? 'o aviso anterior' : `os ${anteriores.length} avisos anteriores`}</summary>
@@ -700,7 +707,7 @@ app.get('/admin/whatsapp/reclamacoes', requireAdmin, asyncHandler(async (req, re
 
 app.post('/admin/whatsapp/reclamacoes/:phone/resolver', requireAdmin, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const phone = chaveConversa(req.params.phone);
   if (!phone) return res.status(400).send('Telefone inválido.');
   await pool.query(
     `INSERT INTO whatsapp_reclamacoes_resolvidas (telefone, resolvido_em) VALUES ($1, now())
@@ -713,7 +720,7 @@ app.post('/admin/whatsapp/reclamacoes/:phone/resolver', requireAdmin, asyncHandl
 
 app.post('/admin/whatsapp/reclamacoes/:phone/reabrir', requireAdmin, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const phone = chaveConversa(req.params.phone);
   if (!phone) return res.status(400).send('Telefone inválido.');
   await pool.query('DELETE FROM whatsapp_reclamacoes_resolvidas WHERE telefone = $1', [phone]);
   logAdminAcao(req, 'reclamacao_reaberta', phone);
@@ -722,7 +729,7 @@ app.post('/admin/whatsapp/reclamacoes/:phone/reabrir', requireAdmin, asyncHandle
 
 app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const phone = chaveConversa(req.params.phone);
   if (!phone) return res.status(400).send('Telefone inválido.');
   const [{ rows: mensagens }, { rows: midias }, { rows: casos }, { rows: leadRows }] = await Promise.all([
     pool.query(`SELECT id, role, content, created_at FROM whatsapp_mensagens WHERE phone = $1 ORDER BY created_at ASC, id ASC`, [phone]),
@@ -752,7 +759,7 @@ app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, 
     @media print{.naoimprime{display:none}}</style></head><body>
     <button class="naoimprime" onclick="window.print()" style="padding:8px 14px;margin-bottom:12px;">Imprimir / salvar em PDF</button>
     <h2>Café Só Grãos — registro de atendimento por WhatsApp</h2>
-    <p>Cliente: ${escapeHtml(leadRows[0]?.name || '(sem nome cadastrado)')} · Telefone: ${escapeHtml(phone)}<br>
+    <p>Cliente: ${escapeHtml(leadRows[0]?.name || '(sem nome cadastrado)')} · Telefone: ${escapeHtml(rotuloCliente(phone))}${ehBsuid(phone) ? ` · Código do WhatsApp: ${escapeHtml(phone)}` : ''}<br>
     Gerado em ${escapeHtml(fmt(new Date()))} (horário de Brasília) · ${mensagens.length} mensagens · ${midias.length} anexos</p>
     <h3>Casos passados adiante</h3>
     ${casos.length ? casos.map((c) => `<p><b>${escapeHtml(fmt(c.created_at))}</b> — para ${escapeHtml(c.para)}: ${escapeHtml(c.motivo || '')}</p>`).join('') : '<p>Nenhum.</p>'}
@@ -765,7 +772,7 @@ app.get('/admin/whatsapp/dossie/:phone', requireAdmin, asyncHandler(async (req, 
 
 app.get('/admin/whatsapp/conversas/:phone', requireAdmin, asyncHandler(async (req, res) => {
   if (!pool) return res.status(500).send('Banco de dados não configurado.');
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const phone = chaveConversa(req.params.phone);
   if (!phone) return res.status(400).send('Telefone inválido.');
 
   const [mensagens, { rows: leadRows }] = await Promise.all([
@@ -776,8 +783,8 @@ app.get('/admin/whatsapp/conversas/:phone', requireAdmin, asyncHandler(async (re
 
   const body = `
     <a href="/admin/whatsapp/conversas" style="display:inline-block;margin-bottom:14px;">← Todas as conversas</a>
-    <h1>${escapeHtml(nomeLead || phone)}</h1>
-    <p class="pedido-detalhe" style="margin-bottom:14px;"><a href="https://wa.me/${escapeHtml(phone)}" target="_blank" rel="noopener noreferrer">${escapeHtml(phone)} ↗</a> · ${mensagens.length} mensage${mensagens.length === 1 ? 'm' : 'ns'}</p>
+    <h1>${escapeHtml(nomeLead || rotuloCliente(phone))}</h1>
+    <p class="pedido-detalhe" style="margin-bottom:14px;">${linkWhatsApp(phone)} · ${mensagens.length} mensage${mensagens.length === 1 ? 'm' : 'ns'}</p>
     <div style="display:flex;flex-direction:column;gap:10px;max-width:560px;">
       ${mensagens.map(renderizarBolhasMensagem).join('')}
     </div>

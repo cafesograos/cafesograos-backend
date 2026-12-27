@@ -3,7 +3,7 @@
 // de lugar, sem alteração.)
 
 const { PRODUCTS } = require('./products');
-const { comNonoDigito } = require('./telefone');
+const { comNonoDigito, ehBsuid } = require('./telefone');
 const { enviarImagemWhatsApp } = require('./whatsapp-oficial');
 const { pool } = require('./db');
 
@@ -317,6 +317,7 @@ function documentoNormalizado(valor) {
 // o link inteiro com "not a valid phone number" — foi o que aconteceu com
 // o primeiro pedido que o João tentou gerar no painel de vendedor.
 function telefoneParaE164(telefoneRaw) {
+  if (ehBsuid(telefoneRaw)) return null;
   let digitos = String(telefoneRaw || '').replace(/\D/g, '');
   if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55')) {
     digitos = digitos.slice(2);
@@ -370,6 +371,7 @@ const SEM_NOME = 'oi';
 // Compara os 11 últimos dígitos: a conversa vem com 55 e o cadastro quase
 // sempre sem (antes comparava o número inteiro e quase nunca achava).
 async function nomeDoTelefone(telefone) {
+  if (ehBsuid(telefone)) return '';
   const digitos = String(telefone || '').replace(/\D/g, '').slice(-11);
   if (digitos.length < 10) return '';
   const { rows } = await pool.query(
@@ -425,7 +427,7 @@ const TEMPLATES_SEM_NOME = {
 // o resto do arquivo (RIGHT(regexp_replace(...),11)) pra comparar telefone
 // não importa o formato (com/sem "55" na frente, com/sem formatação).
 function ultimosDigitosTelefone(telefone) {
-  return String(telefone || '').replace(/\D/g, '').slice(-11);
+  return ehBsuid(telefone) ? String(telefone) : String(telefone || '').replace(/\D/g, '').slice(-11);
 }
 
 // Roda a cada 30s: manda a mensagem de boas-vindas no WhatsApp pra quem se

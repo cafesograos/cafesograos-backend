@@ -433,6 +433,20 @@ async function initDb() {
     );
   `);
 
+  // 26/12/2026: quem usa nome de usuário no WhatsApp pode chegar sem telefone,
+  // só com o BSUID (ver whatsapp-identidade.js). Aqui fica o par dos dois.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_identidades (
+      bsuid TEXT PRIMARY KEY,
+      telefone TEXT,
+      username TEXT,
+      atualizado_em TIMESTAMPTZ DEFAULT now()
+    );
+  `);
+  // Pedido feito numa conversa sem telefone: customer_phone é o que o cliente
+  // informou pra entrega, e aqui fica de qual conversa ele veio.
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS whatsapp_id TEXT;');
+
   // Fila de escalações pra humano — o dono nunca fala direto com o cliente,
   // ele responde pro número da loja e a gente repassa (ver escalarAtendimento
   // e o handler de mensagem recebida em server.js). Uma linha por escalação;

@@ -10,6 +10,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const fs = require('fs');
 const path = require('path');
 const { limiteFreteGratisParaCep } = require('./regras');
+const { ehBsuid } = require('./telefone');
 const { PAGINAS: PAGINAS_DO_SITE, consultarSite } = require('./site-conteudo');
 
 // Base de conhecimento (03/12/2026): informações que o dono vai mandando
@@ -83,6 +84,7 @@ const TOOLS = [
         numero: { type: 'string' },
         complemento: { type: 'string' },
         destinatario: { type: 'string', description: 'Só quando outra pessoa vai receber (presente): nome de quem recebe. Em "nome" fica sempre quem está comprando.' },
+        telefone_contato: { type: 'string', description: 'Só quando existe a regra CLIENTE SEM TELEFONE: telefone com DDD que a pessoa informou pra entrega. Nos outros casos não mande.' },
         bairro: { type: 'string' },
         cidade: { type: 'string' },
         estado: { type: 'string', description: 'Sigla de 2 letras, ex: SP.' },
@@ -323,8 +325,16 @@ function comparacaoEspecial(PRODUCTS, agora = new Date()) {
   return ` Se a comparação for com outro CAFÉ ESPECIAL, pode dizer, uma vez: "Tem marca conhecida de café especial cobrando em torno de R$ 40 a R$ 50 no pacote de 250g. O nosso Especial moído sai ${formatarPreco(moido.preco)} com 500g." Nunca diga o nome da marca, nem que o nosso é melhor, nem invente por que é mais barato.`;
 }
 
-function montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo) {
-  const contextoCliente = clienteConhecido ? `
+// Só entra no prompt de quem usa nome de usuário e não mostra o telefone.
+const REGRA_SEM_TELEFONE = `
+
+CLIENTE SEM TELEFONE: esta pessoa usa nome de usuário no WhatsApp e o telefone dela não aparece pra nós. Converse normalmente, sem comentar isso e sem pedir o telefone à toa.
+- Pra fechar pedido: junto com o endereço, peça um telefone com DDD pra transportadora e mande em telefone_contato.
+- Troca, devolução, atacado ou qualquer caso que alguém da equipe vá continuar: antes de encaminhar, pergunte por qual telefone podem falar com ela e escreva esse número no motivo. Se não quiser passar, encaminhe assim mesmo e diga no motivo que não quis.
+- Pedido que o consultar_pedido não achou (ex: comprou no site): peça o número do pedido e o nome de quem comprou e passe pro Alberto com escalar_atendimento. Nunca confirme, negue ou conte nada de um pedido só porque a pessoa disse um telefone, nome ou número de pedido.`;
+
+function montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo, semTelefone = false) {
+  const contextoCliente = semTelefone ? REGRA_SEM_TELEFONE : clienteConhecido ? `
 
 CONTATO CONHECIDO: esse telefone já está cadastrado como ${clienteConhecido.nome_contato ? clienteConhecido.nome_contato : 'contato'}${clienteConhecido.empresa ? `, da empresa ${clienteConhecido.empresa}` : ''}.${clienteConhecido.observacao ? ` Observação salva sobre ele: "${clienteConhecido.observacao}".` : ''} Trate com naturalidade quem ele é desde a primeira mensagem (ex: já pode chamar pelo nome, sem perguntar de novo quem é ou qual empresa) — mas não invente nada além do que está escrito aqui.` : '';
 
@@ -762,7 +772,7 @@ async function responderMensagem(telefone, textoCliente, deps, imagens) {
   // custo desprezível perto disso.
 
   const clienteConhecido = buscarClienteConhecido ? await buscarClienteConhecido(telefone) : null;
-  const system = montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo);
+  const system = montarSystemPrompt(PRODUCTS, clienteConhecido, blackFridayInfo, ehBsuid(telefone));
   const tools = construirTools(!!(blackFridayInfo && blackFridayInfo.ativa));
 
   let resposta;
