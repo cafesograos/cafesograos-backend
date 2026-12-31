@@ -103,6 +103,63 @@ function copoBlackFridayParaSubtotal(subtotalCatalogo) {
   return { produto, pesoExtraKg: (produto.pesoGramas || 30) / 1000 };
 }
 
+// Copo de brinde pra pedido grande (dono, 31/12/2026) -- substitui a ideia
+// (nunca feita) de desconto no frete a partir de R$150. Diferente da Black
+// Friday acima, não é por data; é permanente, com estoque limitado.
+// Config central -- mude aqui o mínimo, o liga/desliga e quantos copos tem
+// pra dar (confirmado com o dono: 14 copos, 100g cada). Repassado sozinho
+// pra /api/config (frontend só espelha, nunca decide de verdade) e pra
+// copoBrindeParaSubtotal abaixo (decisão real, usada em
+// /api/create-preference).
+const COPO_BRINDE = {
+  ativo: true,
+  minimo: 150.00,
+  estoqueMax: 14,
+  produtoId: 'copinho-brinde'
+};
+
+// Conta quantos copos já foram dados de verdade -- só em pedidos
+// APROVADOS (pagos), nunca em 'pending': um pedido pending que nunca paga
+// não pode consumir estoque de um copo que nunca saiu da caixa. Mesma
+// folga de corrida já aceita em outro lugar do código
+// (gerarCupomBrindeSemDuplicar, pedidos.js): em teoria, 2 pedidos podendo
+// ganhar o último copo ao mesmo tempo podiam os dois ser aprovados depois
+// e sair 1 copo a mais que o estoqueMax -- numa loja pequena, esse caso é
+// raríssimo, e não vale travar a criação de pedido inteira com lock só
+// por causa disso.
+async function copoBrindeEstoqueRestante() {
+  if (!pool) return COPO_BRINDE.estoqueMax;
+  const { rows } = await pool.query(
+    `SELECT COALESCE(SUM((elem->>'quantity')::int), 0)::int AS total
+     FROM orders, jsonb_array_elements(items) AS elem
+     WHERE status = 'approved' AND elem->>'id' = $1`,
+    [COPO_BRINDE.produtoId]
+  );
+  return Math.max(0, COPO_BRINDE.estoqueMax - (rows[0]?.total || 0));
+}
+
+// Decide se o copo de brinde entra pra esse subtotal e já devolve o
+// produto do catálogo + peso extra em kg -- único lugar que decide isso de
+// verdade, usado só por /api/create-preference (o carrinho no frontend só
+// estima, nunca decide). ATENÇÃO: o subtotal aqui tem que já vir COM o
+// cupom aplicado (diferente do copo da Black Friday acima, que usa o
+// subtotal sem desconto) -- pedido explícito do dono, 31/12/2026.
+async function copoBrindeParaSubtotal(subtotalComDesconto) {
+  if (!COPO_BRINDE.ativo) return { produto: null, pesoExtraKg: 0 };
+  const valor = Number((Number(subtotalComDesconto) || 0).toFixed(2));
+  if (valor < COPO_BRINDE.minimo) return { produto: null, pesoExtraKg: 0 };
+  const restante = await copoBrindeEstoqueRestante();
+  if (restante <= 0) return { produto: null, pesoExtraKg: 0 };
+  const produto = PRODUCTS.find((p) => p.id === COPO_BRINDE.produtoId);
+  if (!produto) {
+    // Mesmo cuidado dos outros brindes: se o id mudar no catálogo, o copo
+    // não pode sumir em silêncio, sem rastro nenhum.
+    console.warn('[copoBrinde] Produto de brinde "copinho-brinde" não encontrado no catálogo — copo não foi incluído.');
+    return { produto: null, pesoExtraKg: 0 };
+  }
+  return { produto, pesoExtraKg: (produto.pesoGramas || 100) / 1000 };
+}
+
 // Info da Black Friday pro prompt da IA do WhatsApp (ver montarSystemPrompt
 // em whatsapp-ia.js) — só o que ela precisa pra explicar a promoção certo.
 // Único lugar que monta esse objeto, repassado pelas duas chamadas de
@@ -473,6 +530,9 @@ module.exports = {
   blackFridayAtiva,
   blackFridayBeneficios,
   copoBlackFridayParaSubtotal,
+  COPO_BRINDE,
+  copoBrindeEstoqueRestante,
+  copoBrindeParaSubtotal,
   blackFridayInfoParaPrompt,
   IMAGENS_PROMOCIONAIS,
   enviarImagemPromocionalViaAtendimento,

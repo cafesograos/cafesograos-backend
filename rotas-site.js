@@ -11,7 +11,7 @@ const { enviarEmailBoasVindasLead } = require('./email');
 const { pool } = require('./db');
 const { processarWebhookRecebido } = require('./whatsapp-oficial');
 const { app } = require('./app');
-const { BACKEND_URL, BLACK_FRIDAY, FRETE_GRATIS, SEM_NOME, SITE_URL, blackFridayAtiva, blackFridayFase, bloquearScript, cepEhAraraquara, cnpjValido, copoBlackFridayParaSubtotal, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164 } = require('./regras');
+const { BACKEND_URL, BLACK_FRIDAY, COPO_BRINDE, FRETE_GRATIS, SEM_NOME, SITE_URL, blackFridayAtiva, blackFridayFase, bloquearScript, cepEhAraraquara, cnpjValido, copoBlackFridayParaSubtotal, copoBrindeEstoqueRestante, copoBrindeParaSubtotal, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164 } = require('./regras');
 const { RETIRADA_MARCADOR, asyncHandler } = require('./html');
 const { checkoutLimiter, formularioLimiter, freteLimiter, webhookLimiter } = require('./limites');
 const { atualizarStatusPedido, tentarAprovarPedidoComStatus } = require('./pedidos');
@@ -85,17 +85,35 @@ app.get('/oauth/melhorenvio/callback', async (req, res) => {
 
 // Catálogo de produtos (nome, preço, peso) — fonte única de verdade, usada pelo frontend
 // para montar a vitrine e pelo próprio backend para validar o preço de cada pedido.
+// Produto sem "categorias" (array vazio) é brinde interno, nunca vendido
+// avulso (ver "copinho-brinde" em products.js) -- nunca sai daqui pro
+// cliente, senão aparecia na vitrine, no schema.org do Google e dava pra
+// alguém tentar "comprar" ele direto pelo console do navegador.
 app.get('/api/produtos', (req, res) => {
-  res.json({ categories: CATEGORIES, products: PRODUCTS });
+  res.json({ categories: CATEGORIES, products: PRODUCTS.filter((p) => (p.categorias || []).length > 0) });
 });
 
 // Configuração pública consumida pelo frontend (barra do topo, popups,
 // carrinho) pra nunca ter os valores de frete grátis digitados direto numa
 // página — só esse endpoint sabe os números de verdade (FRETE_GRATIS acima).
-app.get('/api/config', (req, res) => {
+app.get('/api/config', async (req, res) => {
+  const estoqueCopo = await copoBrindeEstoqueRestante().catch(() => COPO_BRINDE.estoqueMax);
+  // "pesoGramas" vem daqui (e não de /api/produtos) porque o copo de brinde
+  // é um produto escondido (categorias: []), tirado de propósito da
+  // resposta de /api/produtos -- sem isso, o carrinho não tinha de onde
+  // saber o peso dele pra somar no frete mostrado antes de pagar.
+  const produtoCopoBrinde = PRODUCTS.find((p) => p.id === COPO_BRINDE.produtoId);
   res.json({
     freteGratis: FRETE_GRATIS,
-    blackFriday: { ...BLACK_FRIDAY, fase: blackFridayFase() }
+    blackFriday: { ...BLACK_FRIDAY, fase: blackFridayFase() },
+    // "esgotado" é só sim/não pro site esconder o aviso sozinho -- nunca
+    // expõe quantos copos sobram de verdade pro público.
+    copoBrinde: {
+      ativo: COPO_BRINDE.ativo,
+      minimo: COPO_BRINDE.minimo,
+      esgotado: estoqueCopo <= 0,
+      pesoGramas: produtoCopoBrinde ? (produtoCopoBrinde.pesoGramas || 100) : 100
+    }
   });
 });
 
@@ -291,6 +309,11 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     const itensValidados = items.map((item) => {
       const produto = PRODUCTS.find((p) => p.id === item.id);
       if (!produto) throw new Error(`Produto inválido: ${item.id}`);
+      // Produto sem "categorias" é brinde interno (ex.: "copinho-brinde"),
+      // nunca vendido avulso -- sem essa checagem, alguém que descobrisse o
+      // id pelo console do navegador podia tentar "comprar" ele direto por
+      // R$0, já que o backend confia no catálogo pra tudo, menos nisso.
+      if ((produto.categorias || []).length === 0) throw new Error(`Produto inválido: ${item.id}`);
       return { produto, quantity: Math.min(50, Math.max(1, parseInt(item.quantity) || 1)) };
     });
 
@@ -366,6 +389,13 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
         : produto.preco
     }));
 
+    // Calculado aqui (cedo, antes de qualquer brinde ser empurrado pra
+    // itensParaPedido) porque o copo de brinde de pedido grande (mais
+    // abaixo) decide pelo subtotal JÁ COM o cupom aplicado -- dá no mesmo
+    // valor de calcular depois de todos os brindes entrarem, já que brinde
+    // é sempre unit_price=0 e não muda a soma.
+    const subtotalComDesconto = subtotalComDescontoAplicado(itensParaPedido);
+
     // Brinde de boas-vindas: um Drip Coffee grátis (item de R$0, aparece de
     // verdade no pedido) na primeira compra aprovada de cada pessoa. Quem se
     // cadastrou antes no popup de entrada do site (telefone bate com um
@@ -404,6 +434,20 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       itensParaPedido.push({ title: `${copoBlackProduto.nome} — Brinde Black Friday`, quantity: 1, unit_price: 0 });
     }
 
+    // Copo de brinde de pedido grande (dono, 31/12/2026, ver COPO_BRINDE em
+    // regras.js) -- regra independente da Black Friday acima, os dois podem
+    // somar no mesmo pedido (pedido explícito do dono: "o copo soma com o
+    // brinde que já existe"). Usa subtotalComDesconto (já com cupom), não
+    // subtotalCatalogo como o copo da Black -- diferença de propósito.
+    // "id" no item (os outros brindes não têm) é só pra
+    // copoBrindeEstoqueRestante() conseguir contar quantos já foram dados
+    // de verdade; o resto do sistema (painel, sistema de vendas) lê só
+    // title/quantity/unit_price, então um campo a mais não quebra nada.
+    const { produto: copoBrindeProduto, pesoExtraKg: pesoCopoBrindeKg } = await copoBrindeParaSubtotal(subtotalComDesconto);
+    if (copoBrindeProduto) {
+      itensParaPedido.push({ id: copoBrindeProduto.id, title: copoBrindeProduto.nome, quantity: 1, unit_price: 0 });
+    }
+
     const line_items = itensParaPedido.map((i) => ({ ...i, currency_id: 'BRL' }));
 
     let pesoTotalKg = itensValidados.reduce(
@@ -416,6 +460,7 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     // (varredura 31/12/2026).
     if (brindeProduto) pesoTotalKg += ((brindeProduto.pesoGramasBrindeUnidade || 30) * brindeQuantidade) / 1000;
     pesoTotalKg += pesoCopoBlackKg;
+    pesoTotalKg += pesoCopoBrindeKg;
 
     // Sempre cotamos, mesmo quando o frete grátis vai zerar o valor cobrado do
     // cliente — o pacote ainda precisa ser enviado por alguma transportadora
@@ -425,8 +470,8 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     // Seguro cotado aqui precisa bater com o que a etiqueta de verdade vai
     // usar depois (order.total - shipping_cost, já com cupom aplicado) —
     // diferente do subtotalCatalogo de cima, que é de propósito SEM
-    // desconto (decide só a faixa de frete grátis).
-    const subtotalComDesconto = subtotalComDescontoAplicado(itensParaPedido);
+    // desconto (decide só a faixa de frete grátis). subtotalComDesconto já
+    // foi calculado mais acima (antes dos brindes, ver comentário lá).
     // Pedido de retirada não precisa de cotação de transportadora nenhuma —
     // cotar aqui só ia gerar um id de serviço que nunca vai virar etiqueta.
     const freteCalculado = retiradaNaLoja

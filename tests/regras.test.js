@@ -96,6 +96,24 @@ test('subtotal com desconto soma cada item já arredondado', () => {
   assert.equal(s.subtotalComDescontoAplicado([]), 0);
 });
 
+test('Copo de brinde: entra a partir de R$150 (sem banco, estoque sempre cheio)', async () => {
+  // Sem DATABASE_URL (topo do arquivo), copoBrindeEstoqueRestante() cai no
+  // caminho "sem banco" e devolve o estoqueMax inteiro -- então este teste
+  // só confere o limiar de valor, não o esgotamento de estoque (isso
+  // precisaria de um banco de teste de verdade).
+  const { produto: p1 } = await s.copoBrindeParaSubtotal(149.99);
+  assert.equal(p1, null);
+  const { produto: p2, pesoExtraKg } = await s.copoBrindeParaSubtotal(150);
+  assert.equal(p2.id, 'copinho-brinde');
+  assert.equal(pesoExtraKg, 0.1); // 100g
+  // Erro de arredondamento (ex.: 3 parcelas de 49,996666...) não pode
+  // acidentalmente passar nem acidentalmente barrar o limiar de R$150.
+  const { produto: p3 } = await s.copoBrindeParaSubtotal(149.999999999999997);
+  assert.equal(p3.id, 'copinho-brinde');
+  const { produto: p4 } = await s.copoBrindeParaSubtotal(0);
+  assert.equal(p4, null);
+});
+
 test('pagamento só aprova se o valor cobrado bate com o total do pedido', () => {
   assert.equal(s.valorPagoBateComTotal({ amount: 5500 }, 55), true);
   assert.equal(s.valorPagoBateComTotal({ amount: 5500 }, '55.00'), true);

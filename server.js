@@ -4,7 +4,7 @@ const { agendarBackupDiario } = require('./backup');
 const { iniciarWhatsApp } = require('./whatsapp-oficial');
 const { initDb, pool } = require('./db');
 const { app } = require('./app');
-const { BLACK_FRIDAY, FRETE_GRATIS, SEM_NOME, TEMPLATES_SEM_NOME, blackFridayAtiva, blackFridayBeneficios, blackFridayFase, cepEhAraraquara, cepEhSP, cepEhSulSudeste, cnpjValido, cpfValido, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164, valorPagoBateComTotal } = require('./regras');
+const { BLACK_FRIDAY, COPO_BRINDE, FRETE_GRATIS, SEM_NOME, TEMPLATES_SEM_NOME, blackFridayAtiva, blackFridayBeneficios, blackFridayFase, cepEhAraraquara, cepEhSP, cepEhSulSudeste, cnpjValido, copoBrindeParaSubtotal, cpfValido, documentoNormalizado, documentoValido, freteGratisParaCep, limiteFreteGratisParaCep, nomeParaMensagem, subtotalComDescontoAplicado, telefoneParaE164, valorPagoBateComTotal } = require('./regras');
 const { destinoSeguro } = require('./html');
 const { liberarCupomDePendentesAbandonados, processarFilaSistemaVendas, reconciliarPedidosPendentes } = require('./pedidos');
 const { processarCampanhaLembreteBrinde, processarFilaBoasVindasWhatsApp, processarFilaCobrancaPagamentoPendente, atualizarEntregas, lembrarDonoCasosParados, processarFilaFeedbackWhatsApp, processarFilaFollowUpInteresse, processarFilaRecompraWhatsApp, processarFilaReengajamentoWhatsApp, processarFilaRetomarConversaWhatsApp } = require('./automacoes');
@@ -106,5 +106,6 @@ module.exports = {
   nomeParaMensagem, SEM_NOME, TEMPLATES_SEM_NOME,
   cepEhSP, cepEhAraraquara, cepEhSulSudeste, limiteFreteGratisParaCep, freteGratisParaCep,
   blackFridayFase, blackFridayAtiva, blackFridayBeneficios, BLACK_FRIDAY, FRETE_GRATIS,
-  subtotalComDescontoAplicado, valorPagoBateComTotal, destinoSeguro
+  subtotalComDescontoAplicado, valorPagoBateComTotal, destinoSeguro,
+  COPO_BRINDE, copoBrindeParaSubtotal
 };

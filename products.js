@@ -83,6 +83,32 @@ const PRODUCTS = [
     imgs: ['assets/produto-copo-350.jpg']
   },
   {
+    // Copo de brinde pra pedido grande (dono, 31/12/2026, ver COPO_BRINDE em
+    // regras.js) -- nunca vendido avulso, só dado de brinde. "categorias"
+    // vazio de propósito: GET /api/produtos (abaixo, em rotas-site.js) tira
+    // da resposta todo produto sem categoria, pra nunca aparecer na vitrine
+    // nem no schema.org do Google, e /api/create-preference recusa qualquer
+    // item sem categoria vindo do cliente -- sem isso, alguém com acesso ao
+    // console do navegador podia tentar "comprar" o copinho direto por R$0.
+    // "preco" é só referência interna (nunca cobrado nem mostrado a
+    // cliente nenhum, já que o produto nunca aparece em tela nenhuma).
+    id: 'copinho-brinde',
+    nome: 'Copinho',
+    nome_en: 'Copinho',
+    nome_es: 'Copinho',
+    nome_fr: 'Copinho',
+    nome_zh: 'Copinho',
+    descricao: 'Copo de brinde, dado em pedidos a partir do valor mínimo da promoção. Nunca vendido avulso.',
+    descricao_en: 'Gift cup, given on orders above the promotion minimum. Never sold separately.',
+    descricao_es: 'Vaso de regalo, entregado en pedidos a partir del mínimo de la promoción. Nunca se vende por separado.',
+    descricao_fr: 'Tasse offerte, donnée sur les commandes au-dessus du minimum de la promotion. Jamais vendue séparément.',
+    descricao_zh: '赠品杯，订单满足活动最低金额时赠送，从不单独出售。',
+    preco: 0,
+    categorias: [],
+    pesoGramas: 100, // confirmado com o dono em 31/12/2026
+    img: null
+  },
+  {
     id: 'cafe-tradicional-500-moido',
     intensidade: 8, // escala 1-10 (torra encorpada, forte e constante)
     nome: 'Café Tradicional 500g',
