@@ -25,6 +25,6 @@
     "qs": "^6.16.1"
   },
   "devDependencies": {
-    "eslint": "^9.39.5"
+    "eslint": "^10.17.0"
   }
 }
