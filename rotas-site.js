@@ -697,6 +697,39 @@ app.get('/api/pedido/:preferenceId', asyncHandler(async (req, res) => {
   res.json(pedido);
 }));
 
+// Chamado pela página de sucesso assim que o cliente volta do pagamento --
+// a InfinitePay manda transaction_nsu e slug na própria URL de redirect
+// (documentação oficial: "o comprador volta pela redirect_url com
+// receipt_url, order_nsu, slug, capture_method e transaction_nsu"), os
+// mesmos dois dados que consultarStatusPagamento exige e que, até aqui, só
+// vinham pelo webhook -- que pode nunca chegar (varredura 31/12/2026, item
+// 2: a rede de segurança de reconciliarPedidosPendentes falhava justamente
+// nesse caso, por nunca ter slug nenhum pra usar). Guarda o slug e já tenta
+// confirmar o pagamento na hora, sem esperar o webhook nem a reconciliação
+// de 15 em 15 min.
+// Só aprova quando confirmado -- nunca marca 'rejected' aqui: diferente do
+// webhook (que só chega pra um evento "paid" ou "payment_failed" já
+// definido), chegar nessa página não prova pagamento recusado, só falta de
+// confirmação ainda (pode ser Pix aguardando, por exemplo). Deixa a decisão
+// de 'rejected' pro webhook/reconciliação, que já cobrem esse caso.
+app.post('/api/pedido/:preferenceId/retorno-pagamento', formularioLimiter, asyncHandler(async (req, res) => {
+  if (!pool) return res.sendStatus(200);
+  const orderNsu = req.params.preferenceId;
+  const { transaction_nsu, slug } = req.body || {};
+  if (slug) {
+    await pool.query('UPDATE orders SET payment_slug = $1 WHERE preference_id = $2 AND payment_slug IS NULL', [slug, orderNsu])
+      .catch((err) => console.error('Slug do pagamento não ficou guardado no pedido (retorno-pagamento):', err.message));
+  }
+  try {
+    const status = await consultarStatusPagamento({ orderNsu, transactionNsu: transaction_nsu, slug });
+    await tentarAprovarPedidoComStatus(orderNsu, transaction_nsu, status);
+  } catch (err) {
+    console.error('Erro ao confirmar pagamento na volta do checkout:', err);
+    Sentry.captureException(err, { extra: { origem: 'retorno-pagamento', orderNsu } });
+  }
+  res.sendStatus(200);
+}));
+
 app.post('/api/finalizar/consultar', formularioLimiter, asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const pedido = await pedidoParaFinalizar(req.body?.token);
