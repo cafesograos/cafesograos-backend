@@ -700,6 +700,18 @@ async function initDb() {
   // (idx_orders_discount_reservado_v2 e idx_orders_influencer_coupon_cpf_v2), sem
   // mexer em mais nada do pedido.)
 
+  // Guarda o "invoice_slug" que a InfinitePay manda em todo webhook --
+  // consultarStatusPagamento (infinitepay.js) é documentada como exigindo
+  // transaction_nsu E slug pra confirmar pagamento de verdade; sem guardar
+  // isso em algum lugar, a reconciliação automática (reconciliarPedidosPendentes
+  // em pedidos.js, a cada 15 min) nunca tinha slug nenhum pra usar, só
+  // order_nsu (e às vezes transaction_nsu) — suspeita confirmada numa
+  // varredura (31/12/2026): consultar o status de pedidos já pagos (103 e
+  // 114) do mesmo jeito que a reconciliação faz voltou "success: false".
+  // Guardado assim que o webhook chega (não só se aprovar), pra sobreviver
+  // pra uma tentativa de reconciliação futura do MESMO pedido.
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_slug TEXT;`);
+
   console.log('Banco de dados pronto (tabelas orders, reviews, discounts, leads).');
 }
 

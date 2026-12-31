@@ -231,7 +231,11 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
     // validamos se a pessoa preencheu algo; campo vazio passa direto.
     const cnpjDigits = String(cliente.cnpj || '').replace(/\D/g, '');
     if (cnpjDigits && !cnpjValido(cnpjDigits)) {
-      return res.status(400).json({ error: 'CNPJ inválido.' });
+      // campo/codigo pro site mostrar o aviso no próprio campo CNPJ (mesma
+      // ideia do cupom abaixo) -- antes disso a tela só dizia "não foi
+      // possível iniciar o pagamento", sem dizer o que estava errado
+      // (varredura 31/12/2026).
+      return res.status(400).json({ error: 'CNPJ inválido.', campo: 'cnpj', codigo: 'cnpj_invalido' });
     }
 
     // Cupom de influenciador (campo opcional digitado no carrinho) — diferente
@@ -406,7 +410,11 @@ app.post('/api/create-preference', checkoutLimiter, async (req, res) => {
       (sum, { produto, quantity }) => sum + ((produto.pesoGramas || 300) * quantity) / 1000,
       0
     );
-    if (brindeProduto) pesoTotalKg += ((brindeProduto.pesoGramas || 400) * brindeQuantidade) / 1000;
+    // pesoGramasBrindeUnidade (peso de 1 sachê avulso), não pesoGramas (peso
+    // da caixa inteira de 8) -- usar pesoGramas aqui somava 300g/600g em vez
+    // dos 30g/60g reais, e nem batia com o que o carrinho (js/cart.js) supõe
+    // (varredura 31/12/2026).
+    if (brindeProduto) pesoTotalKg += ((brindeProduto.pesoGramasBrindeUnidade || 30) * brindeQuantidade) / 1000;
     pesoTotalKg += pesoCopoBlackKg;
 
     // Sempre cotamos, mesmo quando o frete grátis vai zerar o valor cobrado do
@@ -557,6 +565,17 @@ app.post('/webhook-infinitepay', webhookLimiter, async (req, res) => {
   const { order_nsu, transaction_nsu, invoice_slug } = req.body || {};
   try {
     if (order_nsu && pool) {
+      // Guarda o slug assim que chega, antes de qualquer outra coisa --
+      // mesmo que a checagem abaixo falhe, a reconciliação automática (a
+      // cada 15 min, ver reconciliarPedidosPendentes em pedidos.js) precisa
+      // dele pra conseguir confirmar pagamento depois (varredura 31/12/2026:
+      // consultarStatusPagamento exige slug, e a reconciliação nunca tinha
+      // nenhum salvo pra usar). Fire-and-forget de propósito -- não pode
+      // atrasar nem travar o processamento do webhook.
+      if (invoice_slug) {
+        pool.query('UPDATE orders SET payment_slug = $1 WHERE preference_id = $2 AND payment_slug IS NULL', [invoice_slug, order_nsu])
+          .catch((err) => console.error('Slug do pagamento não ficou guardado no pedido:', err.message));
+      }
       const status = await consultarStatusPagamento({ orderNsu: order_nsu, transactionNsu: transaction_nsu, slug: invoice_slug });
       const aprovou = await tentarAprovarPedidoComStatus(order_nsu, transaction_nsu, status);
       if (!aprovou) {

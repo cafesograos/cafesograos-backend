@@ -534,10 +534,20 @@ const PRAZO_LIBERAR_CUPOM_REJECTED_HORAS = 1;
 // rede, InfinitePay fora do ar no momento do aviso, etc.) — sem isso, um
 // pedido pago de verdade ficava "pending" pra sempre e ninguém via, só quem
 // checasse o painel da InfinitePay na mão. Reconsulta pedidos pending com
-// mais de 30 min, usando só o order_nsu: a documentação oficial da
-// InfinitePay confirma que o payment_check aceita e responde normalmente sem
-// transaction_nsu/slug nesse caso. Limitado a PRAZO_DESISTENCIA_PENDING_DIAS
-// pra não ficar pra sempre re-checando carrinho abandonado antigo.
+// mais de 30 min. ATENÇÃO (varredura 31/12/2026): um 'pending' que NUNCA
+// recebeu nenhum webhook (o caso que essa rede de segurança existe pra
+// cobrir) também nunca teve chance de ter um payment_slug salvo -- nesse
+// caso a consulta ainda sai sem slug, e consultarStatusPagamento
+// (infinitepay.js) é documentada como exigindo transaction_nsu E slug pra
+// confirmar de verdade. Testado ao vivo (31/12/2026) em pedidos já pagos
+// (103 e 114, consultados do mesmo jeito que aqui): voltou "success: false"
+// mesmo estando pagos -- ou seja, SEM slug essa rede de segurança pode não
+// confirmar um pagamento de verdade. Usa o slug quando o pedido já tiver um
+// salvo (ver payment_slug abaixo e /webhook-infinitepay), mas isso só ajuda
+// quem já teve pelo menos uma tentativa de webhook antes (ex: 'rejected', ou
+// um 'pending' cujo webhook chegou mas falhou antes de salvar o status).
+// Limitado a PRAZO_DESISTENCIA_PENDING_DIAS pra não ficar pra sempre
+// re-checando carrinho abandonado antigo.
 async function reconciliarPedidosPendentes() {
   if (!pool) return;
   let rows;
@@ -559,7 +569,7 @@ async function reconciliarPedidosPendentes() {
       // tinha sido reaproveitado por outro, travando a aprovação de vez
       // (violação do índice único) ou perdendo a comissão em silêncio --
       // exatamente o problema que as duas janelas juntas existem pra evitar.
-      `SELECT preference_id, total, status, payment_id FROM orders
+      `SELECT preference_id, total, status, payment_id, payment_slug FROM orders
        WHERE (status = 'pending' AND created_at < now() - interval '30 minutes' AND created_at > now() - interval '${PRAZO_DESISTENCIA_PENDING_DIAS} days')
           OR (status = 'rejected' AND rejected_at > now() - interval '${PRAZO_LIBERAR_CUPOM_REJECTED_HORAS} hours')`
     ));
@@ -587,10 +597,17 @@ async function reconciliarPedidosPendentes() {
       // pedido.payment_id guarda o transaction_nsu da última tentativa (só
       // pra 'rejected' -- 'pending' nunca teve nenhuma tentativa de verdade
       // ainda, payment_id fica null, e omitir é o mesmo de sempre pra esse
-      // caso). Passar junto quando existe deixa a consulta mais precisa que
-      // só order_nsu, que a própria documentação da InfinitePay diz não
-      // bastar sozinho.
-      const status = await consultarStatusPagamento({ orderNsu: pedido.preference_id, transactionNsu: pedido.payment_id || undefined });
+      // caso). pedido.payment_slug é o invoice_slug salvo no primeiro
+      // webhook que chegou pra esse pedido (ver /webhook-infinitepay) -- só
+      // existe se algum webhook já chegou alguma vez; 'pending' sem nenhuma
+      // tentativa ainda fica sem (mesmo caso do payment_id acima). Passar os
+      // dois junto quando existem deixa a consulta mais precisa que só
+      // order_nsu, que a própria documentação de consultarStatusPagamento
+      // (infinitepay.js) diz exigir transaction_nsu E slug pra confirmar de
+      // verdade -- sem isso, essa reconciliação podia voltar "não pago" pra
+      // um pedido que na real já tinha sido aprovado (varredura 31/12/2026,
+      // reproduzido nos pedidos 103 e 114, que já estavam pagos).
+      const status = await consultarStatusPagamento({ orderNsu: pedido.preference_id, transactionNsu: pedido.payment_id || undefined, slug: pedido.payment_slug || undefined });
       if (!status.success || !status.paid) continue;
 
       // Mesma régua do webhook (valorPagoBateComTotal, acima): compara com
