@@ -116,6 +116,10 @@ test('CPF, CNPJ e passaporte', () => {
   assert.equal(s.documentoValido('52998224725'), true);
   assert.equal(s.documentoValido('11111111111'), false);
   assert.equal(s.documentoValido('X12345'), true); // passaporte
+  // CPF com um número faltando não pode ser aceito como "passaporte" só
+  // porque deu 10 dígitos em vez de 11 (varredura 31/12/2026, item 4).
+  assert.equal(s.documentoValido('5299822472'), false);
+  assert.equal(s.documentoValido('529982247250'), false);
   assert.equal(s.documentoNormalizado('529.982.247-25'), '52998224725');
   assert.equal(s.documentoNormalizado(' ab123456 '), 'AB123456');
 });
