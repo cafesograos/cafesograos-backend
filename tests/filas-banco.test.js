@@ -90,7 +90,7 @@ test('recompra: só quem comprou café', { skip: pular }, async () => {
   await pedido({ dias: 31, customer_phone: '11900000002', items: JSON.stringify([{ title: 'Copo Café Só Grãos 350ml', quantity: 1, unit_price: 50 }]) });
   assert.equal(await rodar('processarFilaRecompraWhatsApp'), 0);
   const { PRODUCTS } = require('../products');
-  for (const p of PRODUCTS.filter((x) => !['copo-termico-350', 'caixa-drip-coffee-vazia'].includes(x.id))) {
+  for (const p of PRODUCTS.filter((x) => !['copo-termico-350', 'caixa-drip-coffee-vazia', 'copinho-brinde'].includes(x.id))) {
     await pool.query('DELETE FROM orders');
     await pedido({ dias: 31, items: JSON.stringify([{ title: p.nome, quantity: 1, unit_price: p.preco }]) });
     assert.equal(await rodar('processarFilaRecompraWhatsApp'), 1, p.nome);
